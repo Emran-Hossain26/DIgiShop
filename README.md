@@ -1,6 +1,6 @@
 <div align="center">
   <!-- Cover Image -->
-  <img src="docs/images/digishop-cover.png" alt="DigiShop Cover Banner" width="100%" />
+  <img src="digishop-cover.png" alt="DigiShop Cover Banner" width="100%" />
 
   <br /><br />
 
@@ -32,17 +32,17 @@ External vendors without their own websites can register, list products, manage 
 > Replace the placeholder image paths below with your actual screenshots uploaded to `docs/images/`.
 
 ### Landing Page & Storefront
-![DigiShop Landing Page](docs/images/landing-page.png)
+![DigiShop Landing Page](landing-page.png)
 
 ### All Categories Mega Menu & Product Catalog
 | Mega Menu | Product Catalog |
 | :---: | :---: |
-| ![Mega Menu](docs/images/mega-menu.png) | ![Product Catalog](docs/images/catalog.png) |
+| ![Mega Menu](mega-menu.png) | ![Product Catalog](catalog.png) |
 
 ### Dashboards (Admin, Moderator & Vendor)
 | Admin Panel (`/admin`) | Vendor Desk (`/vendor`) |
 | :---: | :---: |
-| ![Admin Dashboard](docs/images/admin-dashboard.png) | ![Vendor Dashboard](docs/images/vendor-dashboard.png) |
+| ![Admin Dashboard](admin-dashboard.png) | ![Vendor Dashboard](vendor-dashboard.png) |
 
 ---
 
