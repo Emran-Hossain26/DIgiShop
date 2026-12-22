@@ -1,0 +1,6 @@
+{
+  "summary": "Implementation plan for redesigning the DigiShop Admin Dashboard (/admin) into a full-screen SaaS workspace featuring a Deep Forest Green sidebar, 5 executive KPI cards, dual bar-and-line Revenue vs Commission analytics chart, tabbed one-click Action Queue, 3-column Insights & Telegram Monitoring row, and enhanced sub-order table with CSV export.",
+  "updatedAt": "2026-12-21T11:30:48.353453652Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

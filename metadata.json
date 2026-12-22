@@ -1,0 +1,6 @@
+{
+  "name": "Digital Sheba BD",
+  "description": "Multi-category electronics, gadgets, and digital products e-commerce platform for Bangladesh with bilingual storefront, checkout, customer dashboard, and admin suite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
