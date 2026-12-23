@@ -1,5 +1,3 @@
-import { Zap } from 'lucide-react';
-
 interface BrandLogoProps {
   onClick?: () => void;
   showTagline?: boolean;
@@ -22,13 +20,15 @@ export function BrandLogo({
       className="group flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#16A34A] rounded-lg"
       aria-label="DigiShop Home"
     >
-      <span
-        className={`flex items-center justify-center rounded-full bg-[#16A34A] text-white transition-transform duration-200 group-hover:scale-105 shrink-0 ${
+      <img
+        src="/brand-logo.png"
+        alt=""
+        width={compact ? 32 : 36}
+        height={compact ? 32 : 36}
+        className={`rounded-[22%] object-contain shrink-0 transition-transform duration-200 group-hover:scale-105 ${
           compact ? 'w-8 h-8' : 'w-9 h-9'
         }`}
-      >
-        <Zap className={compact ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'} strokeWidth={2} />
-      </span>
+      />
       <span className="flex flex-col leading-none">
         <span
           className={`font-display font-bold tracking-tight ${compact ? 'text-[16px]' : 'text-[18px]'} ${

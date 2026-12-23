@@ -1,11 +1,15 @@
 /* DigiShop Service Worker — Offline Shell & Fast Repeat Loads */
-const SHELL_CACHE = 'digishop-shell-v1';
-const RUNTIME_CACHE = 'digishop-runtime-v1';
+const SHELL_CACHE = 'digishop-shell-v2';
+const RUNTIME_CACHE = 'digishop-runtime-v2';
 
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
   '/icon.svg',
+  '/favicon.ico',
+  '/favicon-32x32.png',
+  '/apple-touch-icon.png',
+  '/brand-logo.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
 ];

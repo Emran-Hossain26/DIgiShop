@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, PlusSquare, Share, WifiOff, X, Zap } from 'lucide-react';
+import { Download, PlusSquare, Share, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall.ts';
 import type { Language } from '../shared/types.ts';
 
@@ -28,8 +28,8 @@ export function PWAInstallBanner({ lang, hidden = false }: PWAInstallBannerProps
     <>
       <div className="no-print fixed left-3 right-3 bottom-[76px] md:bottom-4 md:left-auto md:right-4 md:max-w-sm z-30">
         <div className="flex items-center gap-3 p-2.5 pr-2 rounded-2xl bg-[#05190E]/95 backdrop-blur-md text-white border border-[#1E4630] shadow-2xl">
-          <div className="w-10 h-10 rounded-xl bg-[#16A34A]/20 border border-[#22C55E]/40 flex items-center justify-center shrink-0">
-            <Zap className="w-5 h-5 text-[#22C55E] fill-[#22C55E]" />
+          <div className="w-10 h-10 rounded-xl bg-[#16A34A]/20 border border-[#22C55E]/40 flex items-center justify-center shrink-0 overflow-hidden">
+            <img src="/brand-logo.png" alt="" className="w-8 h-8 rounded-lg object-contain" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-display font-bold leading-tight truncate">
