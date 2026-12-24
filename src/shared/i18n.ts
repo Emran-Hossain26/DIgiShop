@@ -87,7 +87,6 @@ export const dict = {
     rocket: 'Rocket',
     sslcommerz: 'Card / SSL',
     trxPlaceholder: 'Enter TrxID (e.g. BKS8492KL1)',
-    demoNote: 'Simulated checkout gateway for testing — no real charge occurs.',
   },
   bn: {
     brandName: 'DigiShop',
@@ -155,6 +154,5 @@ export const dict = {
     rocket: 'রকেট',
     sslcommerz: 'কার্ড / SSL',
     trxPlaceholder: 'TrxID দিন (যেমন BKS8492KL1)',
-    demoNote: 'টেস্টিংয়ের জন্য সিমুলেটেড পেমেন্ট — কোনো আসল চার্জ হবে না।',
   },
 } as const;

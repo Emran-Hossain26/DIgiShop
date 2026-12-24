@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { Bell, CheckCircle2, PackageCheck, Search, ShieldCheck, Store, User, UserCog, X } from 'lucide-react';
+import { Bell, CheckCircle2, Eye, EyeOff, PackageCheck, Search, X } from 'lucide-react';
 import { dict, formatBDT } from '../shared/i18n.ts';
-import type { Language, OrderDTO, ProductDTO, UserRole } from '../shared/types.ts';
+import type { Language, OrderDTO, ProductDTO } from '../shared/types.ts';
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
   onGoogleLogin: () => Promise<void>;
-  onDemoLogin: (role: UserRole) => Promise<void>;
+  onEmailSignIn: (email: string, password: string) => Promise<void>;
+  onSignUp: (fullName: string, email: string, phone: string, password: string) => Promise<void>;
+  onForgotPassword: (email: string) => Promise<void>;
   loading: boolean;
   error: string | null;
 }
@@ -16,11 +18,68 @@ export function AuthModal({
   open,
   onClose,
   onGoogleLogin,
-  onDemoLogin,
+  onEmailSignIn,
+  onSignUp,
+  onForgotPassword,
   loading,
   error,
 }: AuthModalProps) {
+  const [tab, setTab] = useState<'signin' | 'signup'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
   if (!open) return null;
+
+  const switchTab = (next: 'signin' | 'signup') => {
+    setTab(next);
+    setFormError(null);
+  };
+
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!email.trim() || !password) {
+      setFormError('Please enter your email and password.');
+      return;
+    }
+    await onEmailSignIn(email.trim(), password);
+  };
+
+  const handleSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (fullName.trim().length < 2) {
+      setFormError('Please enter your full name.');
+      return;
+    }
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setFormError('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setFormError('Passwords do not match.');
+      return;
+    }
+    await onSignUp(fullName.trim(), email.trim(), phone.trim(), password);
+  };
+
+  const handleForgotPassword = async () => {
+    setFormError(null);
+    if (!email.trim()) {
+      setFormError('Enter your email address first.');
+      return;
+    }
+    await onForgotPassword(email.trim());
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -39,12 +98,12 @@ export function AuthModal({
           Sign in to DigiShop
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Track orders, save delivery addresses, manage your wishlist, or explore role-based dashboards.
+          Track orders, save delivery addresses, manage your wishlist.
         </p>
 
-        {error && (
+        {(error || formError) && (
           <div className="mt-4 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/25 border border-red-200 dark:border-red-800/40 text-xs text-red-700 dark:text-red-300">
-            {error}
+            {error ?? formError}
           </div>
         )}
 
@@ -60,73 +119,141 @@ export function AuthModal({
           Continue with Google
         </button>
 
-        <div className="my-5 flex items-center gap-3 text-xs text-slate-400">
-          <div className="flex-1 h-px bg-slate-200 dark:bg-[#1A3E2A]" />
-          <span>or explore with seeded demo roles</span>
-          <div className="flex-1 h-px bg-slate-200 dark:bg-[#1A3E2A]" />
-        </div>
-
-        <div className="space-y-2.5">
+        <div className="mt-4 flex gap-2 p-1 rounded-xl bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A]">
           <button
             type="button"
-            disabled={loading}
-            onClick={() => onDemoLogin('customer')}
-            className="w-full p-3 rounded-xl border border-slate-200 dark:border-[#1A3E2A] hover:border-[#16A34A] dark:hover:border-[#22C55E] bg-slate-50 dark:bg-[#072114] flex items-center gap-3 text-left transition-colors"
+            onClick={() => switchTab('signin')}
+            className={`flex-1 py-2 rounded-lg text-sm font-semibold ${
+              tab === 'signin'
+                ? 'bg-white dark:bg-[#0D2B1B] text-slate-900 dark:text-white shadow'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
           >
-            <User className="w-5 h-5 text-[#16A34A] dark:text-[#22C55E] shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Customer Demo</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Orders, live tracker, addresses & wishlist
-              </p>
-            </div>
+            Sign In
           </button>
-
           <button
             type="button"
-            disabled={loading}
-            onClick={() => onDemoLogin('vendor')}
-            className="w-full p-3 rounded-xl border border-emerald-400/60 dark:border-emerald-600/50 hover:border-[#16A34A] bg-emerald-50/70 dark:bg-[#123622] flex items-center gap-3 text-left transition-colors"
+            onClick={() => switchTab('signup')}
+            className={`flex-1 py-2 rounded-lg text-sm font-semibold ${
+              tab === 'signup'
+                ? 'bg-white dark:bg-[#0D2B1B] text-slate-900 dark:text-white shadow'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
           >
-            <Store className="w-5 h-5 text-[#16A34A] dark:text-[#22C55E] shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Vendor Demo</p>
-              <p className="text-[11px] text-slate-600 dark:text-emerald-200/80 truncate">
-                Seller Desk, sub-order fulfillment, wallet & Telegram alerts
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => onDemoLogin('moderator')}
-            className="w-full p-3 rounded-xl border border-amber-300/70 dark:border-amber-700/50 hover:border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 flex items-center gap-3 text-left transition-colors"
-          >
-            <UserCog className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Moderator Demo</p>
-              <p className="text-[11px] text-slate-600 dark:text-amber-200/75 truncate">
-                TrxID verify, order dispatch, draft stock & Q&A replies
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => onDemoLogin('admin')}
-            className="w-full p-3 rounded-xl border border-[#16A34A]/40 hover:border-[#16A34A] bg-[#DCFCE7]/50 dark:bg-[#16A34A]/15 flex items-center gap-3 text-left transition-colors"
-          >
-            <ShieldCheck className="w-5 h-5 text-[#16A34A] dark:text-[#22C55E] shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Admin Panel Demo</p>
-              <p className="text-[11px] text-slate-600 dark:text-emerald-200/80 truncate">
-                Full CRUD, bulk edits, CMS, RBAC permissions & audit logs
-              </p>
-            </div>
+            Create Account
           </button>
         </div>
+
+        {tab === 'signin' ? (
+          <form onSubmit={handleSignIn} className="mt-4 space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Email</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Password</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Your password"
+                  className="w-full h-10 px-3 pr-10 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                className="text-xs font-medium text-[#16A34A] dark:text-[#22C55E] hover:underline"
+              >
+                Forgot Password?
+              </button>
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold text-sm disabled:opacity-60"
+            >
+              {loading ? 'Signing in...' : 'Sign In'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSignUp} className="mt-4 space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Full Name</label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Your full name"
+                className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Email</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Phone (optional)</label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="01XXXXXXXXX"
+                className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Password</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 6 characters"
+                className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Confirm Password</label>
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Repeat your password"
+                className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold text-sm disabled:opacity-60"
+            >
+              {loading ? 'Creating account...' : 'Create Account'}
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

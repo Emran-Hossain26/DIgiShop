@@ -642,13 +642,6 @@ export function Navbar({
               </nav>
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="text-[12px] font-medium text-slate-500 dark:text-slate-400 hover:text-[#16A34A] dark:hover:text-[#22C55E] whitespace-nowrap shrink-0"
-            >
-              {user ? `${user.role.toUpperCase()} · ${user.email}` : 'Demo Roles / Sign In'}
-            </button>
           </div>
         </div>
 

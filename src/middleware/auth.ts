@@ -115,6 +115,33 @@ async function resolveUserFromHeader(authHeader: string | undefined): Promise<Au
       };
     }
 
+    // Link by email if a user already exists with that email (preserve role/permissions).
+    const existingByEmail = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    if (existingByEmail[0]) {
+      const u = existingByEmail[0];
+      const updated = await db
+        .update(users)
+        .set({ uid: decoded.uid, email, name, avatarUrl })
+        .where(eq(users.id, u.id))
+        .returning();
+      const linked = updated[0];
+      return {
+        id: linked.id,
+        uid: linked.uid,
+        email: linked.email,
+        name: linked.name,
+        phone: linked.phone,
+        role: linked.role,
+        permissions: resolveEffectivePermissions(linked.role, linked.permissions),
+        isDemo: linked.isDemo,
+        avatarUrl: linked.avatarUrl,
+      };
+    }
+
     const upserted = await db
       .insert(users)
       .values({

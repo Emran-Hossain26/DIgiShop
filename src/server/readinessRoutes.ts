@@ -1492,7 +1492,7 @@ export function registerReadinessRoutes(app: Express) {
       await db.update(users).set({ failedLoginAttempts: 0, lockedUntil: null }).where(eq(users.id, account.id));
       await db.insert(loginAttempts).values({ identifier: email, ipAddress: ip, success: true, reason: 'ok' });
 
-      const token = crypto.randomBytes(32).toString('hex');
+      const token = `dsb_${crypto.randomBytes(32).toString('hex')}`;
       const expiresAt = new Date(Date.now() + sessionHours * 3600 * 1000);
       await db.insert(authSessions).values({
         token,

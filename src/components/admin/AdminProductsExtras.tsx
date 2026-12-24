@@ -9,7 +9,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { apiFetch, getDemoToken } from '../../lib/api.ts';
+import { apiFetch } from '../../lib/api.ts';
+import { auth } from '../../lib/firebase.ts';
 import type {
   OrderDTO,
   OrderTimelineDTO,
@@ -163,7 +164,11 @@ export function AdminCsvImportExportPanel({
 
   const exportCatalog = async () => {
     try {
-      const token = getDemoToken();
+      let token: string | null = null;
+      try {
+        await auth.authStateReady();
+        if (auth.currentUser) token = await auth.currentUser.getIdToken();
+      } catch { /* ignore */ }
       const resp = await fetch('/api/admin/products/export-csv', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });

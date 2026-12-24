@@ -1,30 +1,6 @@
 import { auth } from './firebase.ts';
 
-const DEMO_TOKEN_KEY = 'dsb_demo_session_token';
-
-export function getDemoToken(): string | null {
-  try {
-    return localStorage.getItem(DEMO_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setDemoToken(token: string | null): void {
-  try {
-    if (token) {
-      localStorage.setItem(DEMO_TOKEN_KEY, token);
-    } else {
-      localStorage.removeItem(DEMO_TOKEN_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 async function resolveBearerToken(): Promise<string | null> {
-  const demoToken = getDemoToken();
-  if (demoToken) return demoToken;
   try {
     await auth.authStateReady();
     if (auth.currentUser) {

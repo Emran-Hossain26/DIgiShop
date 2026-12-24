@@ -25,7 +25,7 @@ export function BrandLogo({
         alt=""
         width={compact ? 32 : 36}
         height={compact ? 32 : 36}
-        className={`rounded-[22%] object-contain shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+        className={`rounded-full object-contain shrink-0 transition-transform duration-200 group-hover:scale-105 ${
           compact ? 'w-8 h-8' : 'w-9 h-9'
         }`}
       />

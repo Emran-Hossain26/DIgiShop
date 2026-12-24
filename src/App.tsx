@@ -20,7 +20,7 @@ import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanne
 import { SellersDirectoryView } from './components/SellersDirectoryView.tsx';
 import { SellerStoreView } from './components/SellerStoreView.tsx';
 import { VendorPanel } from './components/VendorPanel.tsx';
-import { apiFetch, getDemoToken, setDemoToken } from './lib/api.ts';
+import { apiFetch } from './lib/api.ts';
 import {
   injectAnalyticsScripts,
   sendCartHeartbeat,
@@ -29,7 +29,15 @@ import {
   trackPurchase,
   trackViewItem,
 } from './lib/analytics.ts';
-import { auth, logOutFirebase, signInWithGoogle } from './lib/firebase.ts';
+import {
+  auth,
+  createAccountWithEmail,
+  getFriendlyFirebaseAuthError,
+  logOutFirebase,
+  resetPassword,
+  signInWithEmail,
+  signInWithGoogle,
+} from './lib/firebase.ts';
 import {
   applyPageSeo,
   buildBrandSeo,
@@ -54,7 +62,6 @@ import type {
   SponsoredSlotDTO,
   TrustBadgeItem,
   UserDTO,
-  UserRole,
 } from './shared/types.ts';
 
 const CART_STORAGE_KEY = 'dsb_cart_v1';
@@ -300,20 +307,21 @@ export default function App() {
     }
   }, []);
 
-  const syncSession = useCallback(async () => {
-    const demoToken = getDemoToken();
-    if (demoToken || auth.currentUser) {
-      try {
-        const res = await apiFetch<{ user: UserDTO }>('/api/auth/me');
-        setUser(res.user);
-        await loadUserWishlist();
-        return;
-      } catch {
-        if (demoToken) setDemoToken(null);
-      }
+  const syncSession = useCallback(async (opts?: { throwOnError?: boolean }) => {
+    if (!auth.currentUser) {
+      setUser(null);
+      setWishlistIds([]);
+      return;
     }
-    setUser(null);
-    setWishlistIds([]);
+    try {
+      const res = await apiFetch<{ user: UserDTO }>('/api/auth/me');
+      setUser(res.user);
+      await loadUserWishlist();
+    } catch (err) {
+      if (opts?.throwOnError) throw err;
+      setUser(null);
+      setWishlistIds([]);
+    }
   }, [loadUserWishlist]);
 
   useEffect(() => {
@@ -358,41 +366,59 @@ export default function App() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      setDemoToken(null);
       await signInWithGoogle();
-      await syncSession();
+      await syncSession({ throwOnError: true });
       setAuthModalOpen(false);
       showToast('Signed in with Google');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setAuthError(getFriendlyFirebaseAuthError(err));
     } finally {
       setAuthLoading(false);
     }
   };
 
-  const handleDemoLogin = async (role: UserRole) => {
+  const handleEmailSignIn = async (email: string, password: string) => {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await logOutFirebase().catch(() => {});
-      const res = await apiFetch<{ token: string; user: UserDTO }>('/api/auth/demo-login', {
-        method: 'POST',
-        body: JSON.stringify({ role }),
-      });
-      setDemoToken(res.token);
-      setUser(res.user);
-      await loadUserWishlist();
+      await signInWithEmail(email, password);
+      await syncSession({ throwOnError: true });
       setAuthModalOpen(false);
-      showToast(`Signed in as ${res.user.name}`);
-      if (role === 'admin') {
-        navigate({ view: 'admin', tab: 'overview' });
-      } else if (role === 'vendor') {
-        navigate({ view: 'vendor', tab: 'overview' });
-      } else if (role === 'moderator' || role === 'staff') {
-        navigate({ view: 'moderator', tab: 'orders' });
-      }
+      showToast('Signed in');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Demo sign-in failed.');
+      setAuthError(getFriendlyFirebaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignUp = async (fullName: string, email: string, phone: string, password: string) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await createAccountWithEmail(fullName, email, password);
+      await apiFetch('/api/auth/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ name: fullName, phone }),
+      });
+      await syncSession({ throwOnError: true });
+      setAuthModalOpen(false);
+      showToast('Account created');
+    } catch (err) {
+      setAuthError(getFriendlyFirebaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async (email: string) => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await resetPassword(email);
+      showToast('Password reset email sent');
+    } catch (err) {
+      setAuthError(getFriendlyFirebaseAuthError(err));
     } finally {
       setAuthLoading(false);
     }
@@ -400,7 +426,6 @@ export default function App() {
 
   const handleLogout = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    setDemoToken(null);
     await logOutFirebase().catch(() => {});
     setUser(null);
     setWishlistIds([]);
@@ -691,7 +716,7 @@ export default function App() {
             onNotifyMe={setNotifyProduct}
           />
         ) : route.view === 'become_vendor' ? (
-          <BecomeVendorView lang={lang} token={getDemoToken()} onNavigate={navigate} />
+          <BecomeVendorView lang={lang} onNavigate={navigate} />
         ) : route.view === 'info' ? (
           <InfoPageView slug={route.slug} lang={lang} promo={promo} onNavigate={navigate} />
         ) : route.view === 'vendor' ? (
@@ -715,14 +740,14 @@ export default function App() {
             <div className="max-w-md mx-auto px-4 py-20 text-center space-y-4">
               <h1 className="font-display font-bold text-2xl">Protected Vendor Desk</h1>
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                Sign in with the Vendor Demo or Admin account to manage shop products, sub-orders, free delivery rules, and payouts.
+                Sign in with a Vendor or Admin account to manage shop products, sub-orders, free delivery rules, and payouts.
               </p>
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
                 className="px-5 py-2.5 rounded-lg bg-[#16A34A] text-white font-semibold text-sm"
               >
-                Sign In / Switch to Vendor Demo
+                Sign In
               </button>
             </div>
           )
@@ -800,7 +825,7 @@ export default function App() {
                 onClick={() => setAuthModalOpen(true)}
                 className="px-5 py-2.5 rounded-lg bg-[#16A34A] text-white font-semibold text-sm"
               >
-                Sign In / Demo Roles
+                Sign In
               </button>
             </div>
           )
@@ -818,14 +843,14 @@ export default function App() {
             <div className="max-w-md mx-auto px-4 py-20 text-center space-y-4">
               <h1 className="font-display font-bold text-2xl">Protected Moderator Desk</h1>
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                Sign in with the Moderator Demo or Admin account to moderate orders, verify TrxIDs, and reply to Q&A.
+                Sign in with a Moderator or Admin account to moderate orders, verify TrxIDs, and reply to Q&A.
               </p>
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
                 className="px-5 py-2.5 rounded-lg bg-[#16A34A] text-white font-semibold text-sm"
               >
-                Sign In / Switch to Moderator Demo
+                Sign In
               </button>
             </div>
           )
@@ -854,7 +879,7 @@ export default function App() {
                 onClick={() => setAuthModalOpen(true)}
                 className="px-5 py-2.5 rounded-lg bg-[#16A34A] text-white font-semibold text-sm"
               >
-                Sign In / Switch to Admin Demo
+                Sign In
               </button>
             </div>
           )
@@ -897,7 +922,9 @@ export default function App() {
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onGoogleLogin={handleGoogleLogin}
-        onDemoLogin={handleDemoLogin}
+        onEmailSignIn={handleEmailSignIn}
+        onSignUp={handleSignUp}
+        onForgotPassword={handleForgotPassword}
         loading={authLoading}
         error={authError}
       />

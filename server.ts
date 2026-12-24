@@ -1030,51 +1030,20 @@ app.post('/api/restock-alerts', optionalAuth, async (req: AuthRequest, res) => {
 
 // -------------------- AUTHENTICATION --------------------
 
-const demoLoginSchema = z.object({
-  role: z.enum(['customer', 'vendor', 'staff', 'moderator', 'admin']),
-});
-
-app.post('/api/auth/demo-login', async (req, res) => {
-  try {
-    const parsed = demoLoginSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid demo role requested.' });
-      return;
-    }
-    const uidMap: Record<UserRole, string> = {
-      admin: 'demo-admin-dsb',
-      moderator: 'demo-moderator-dsb',
-      staff: 'demo-staff-dsb',
-      vendor: 'demo-vendor-dsb',
-      customer: 'demo-customer-dsb',
-    };
-    const [user] = await db.select().from(users).where(eq(users.uid, uidMap[parsed.data.role])).limit(1);
-    if (!user) {
-      res.status(404).json({ error: 'Demo account not found.' });
-      return;
-    }
-    const token = `dsb_${crypto.randomBytes(24).toString('hex')}`;
-    const expiresAt = new Date(Date.now() + 7 * 86400_000);
-    await db.insert(authSessions).values({ token, userId: user.id, expiresAt });
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        uid: user.uid,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        role: user.role,
-        permissions: resolveEffectivePermissions(user.role, user.permissions),
-        isDemo: user.isDemo,
-        avatarUrl: user.avatarUrl,
-      },
-    });
-  } catch (error) {
-    console.error('Demo login failed:', error);
-    res.status(500).json({ error: 'Could not start demo session.' });
-  }
-});
+// Safe public projection of a users row (never expose passwordHash/totpSecret).
+function toPublicUser(u: typeof users.$inferSelect) {
+  return {
+    id: u.id,
+    uid: u.uid,
+    email: u.email,
+    name: u.name,
+    phone: u.phone,
+    role: u.role,
+    permissions: resolveEffectivePermissions(u.role, u.permissions),
+    isDemo: u.isDemo,
+    avatarUrl: u.avatarUrl,
+  };
+}
 
 app.post('/api/auth/logout', async (req, res) => {
   try {
@@ -1108,10 +1077,7 @@ app.patch('/api/auth/profile', requireAuth, async (req: AuthRequest, res) => {
       .returning();
 
     res.json({
-      user: {
-        ...updated,
-        permissions: resolveEffectivePermissions(updated.role, updated.permissions),
-      },
+      user: toPublicUser(updated),
     });
   } catch (error) {
     console.error('Profile update failed:', error);

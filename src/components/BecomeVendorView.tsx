@@ -5,11 +5,10 @@ import type { ActiveRoute, Language } from '../shared/types.ts';
 
 interface BecomeVendorViewProps {
   lang: Language;
-  token: string | null;
   onNavigate: (route: ActiveRoute) => void;
 }
 
-export function BecomeVendorView({ lang, token, onNavigate }: BecomeVendorViewProps) {
+export function BecomeVendorView({ lang, onNavigate }: BecomeVendorViewProps) {
   const [form, setForm] = useState({
     shopName: '',
     ownerName: '',

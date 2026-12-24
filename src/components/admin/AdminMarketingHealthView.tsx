@@ -14,7 +14,8 @@ import {
   ShoppingCart,
   TrendingUp,
 } from 'lucide-react';
-import { apiFetch, getDemoToken } from '../../lib/api.ts';
+import { apiFetch } from '../../lib/api.ts';
+import { auth } from '../../lib/firebase.ts';
 import { formatBDT } from '../../shared/i18n.ts';
 import type {
   AbandonedCartDTO,
@@ -331,7 +332,11 @@ export function AdminBackupsView({ onToast }: { onToast: (msg: string) => void }
   const triggerDownload = async (format: 'json' | 'sql') => {
     setDownloading(format);
     try {
-      const token = getDemoToken();
+      let token: string | null = null;
+      try {
+        await auth.authStateReady();
+        if (auth.currentUser) token = await auth.currentUser.getIdToken();
+      } catch { /* ignore */ }
       const resp = await fetch(`/api/admin/backups/export?format=${format}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
