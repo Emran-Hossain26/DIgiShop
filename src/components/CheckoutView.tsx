@@ -555,7 +555,6 @@ export function CheckoutView({
                     placeholder={`Enter ${walletLabel} TrxID (e.g. TXN8H9K2L)`}
                     className="w-full h-10 px-3 rounded-lg text-sm font-mono bg-white dark:bg-[#0D2B1B] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
                   />
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.demoNote}</p>
                 </div>
               );
             })()}
@@ -581,7 +580,6 @@ export function CheckoutView({
                     className="h-10 px-3 rounded-lg text-sm font-mono bg-white dark:bg-[#0D2B1B] border border-slate-200 dark:border-[#1A3E2A] text-slate-900 dark:text-white"
                   />
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.demoNote}</p>
               </div>
             )}
           </div>

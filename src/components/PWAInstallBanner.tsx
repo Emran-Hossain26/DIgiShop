@@ -28,12 +28,8 @@ export function PWAInstallBanner({ lang, hidden = false }: PWAInstallBannerProps
     <>
       <div className="no-print fixed left-3 right-3 bottom-[76px] md:bottom-4 md:left-auto md:right-4 md:max-w-sm z-30">
         <div className="flex items-center gap-3 p-2.5 pr-2 rounded-2xl bg-[#05190E]/95 backdrop-blur-md text-white border border-[#1E4630] shadow-2xl">
-          <div className="w-10 h-10 rounded-xl overflow-hidden bg-[#05190E] border border-[#22C55E]/30 flex items-center justify-center shrink-0">
-            <img
-              src="/assets/aistudio/digishop_favicon_5206958b.png"
-              alt="DigiShop App"
-              className="w-full h-full object-cover scale-[1.52] translate-x-[3.8%]"
-            />
+          <div className="w-10 h-10 rounded-xl bg-[#16A34A]/20 border border-[#22C55E]/40 flex items-center justify-center shrink-0 overflow-hidden">
+            <img src="/brand-logo.png" alt="" className="w-8 h-8 rounded-full object-contain" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-display font-bold leading-tight truncate">

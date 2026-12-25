@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 interface BrandLogoProps {
   onClick?: () => void;
   showTagline?: boolean;
@@ -15,8 +13,6 @@ export function BrandLogo({
   invert = false,
   compact = false,
 }: BrandLogoProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-
   return (
     <button
       type="button"
@@ -24,22 +20,15 @@ export function BrandLogo({
       className="group flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#16A34A] rounded-lg"
       aria-label="DigiShop Home"
     >
-      <span
-        className={`relative flex items-center justify-center rounded-full overflow-hidden bg-[#05190E] transition-transform duration-200 group-hover:scale-105 shrink-0 ring-1 ring-emerald-500/20 ${
+      <img
+        src="/brand-logo.png"
+        alt=""
+        width={compact ? 32 : 36}
+        height={compact ? 32 : 36}
+        className={`rounded-full object-contain shrink-0 transition-transform duration-200 group-hover:scale-105 ${
           compact ? 'w-8 h-8' : 'w-9 h-9'
         }`}
-      >
-        {!imgFailed ? (
-          <img
-            src="/assets/aistudio/Digishop_logo_7756044b.png"
-            alt="DigiShop"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover scale-[1.2] -translate-x-[1.1%] select-none pointer-events-none"
-          />
-        ) : (
-          <span className="font-display font-bold text-white text-sm">D</span>
-        )}
-      </span>
+      />
       <span className="flex flex-col leading-none">
         <span
           className={`font-display font-bold tracking-tight ${compact ? 'text-[16px]' : 'text-[18px]'} ${

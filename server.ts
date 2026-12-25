@@ -4451,7 +4451,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Server boot error:', err);
-  process.exit(1);
-});
+export default app;
+export { app };
+
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Server boot error:', err);
+    process.exit(1);
+  });
+}

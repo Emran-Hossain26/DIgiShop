@@ -75,6 +75,13 @@ External vendors without their own websites can register, list products, manage 
 - **Database:** PostgreSQL
 - **Package Manager:** Bun
 
+## License
+
+The original DigiShop application source is licensed under the GNU Affero
+General Public License v3.0; see [LICENSE](LICENSE). Product names, logos,
+artwork, and third-party materials are excluded unless their own license says
+otherwise.
+
 ---
 
 ## Getting Started

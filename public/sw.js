@@ -5,12 +5,13 @@ const RUNTIME_CACHE = 'digishop-runtime-v2';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
+  '/icon.svg',
   '/favicon.ico',
   '/favicon-32x32.png',
+  '/apple-touch-icon.png',
+  '/brand-logo.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
-  '/assets/aistudio/Digishop_logo_7756044b.png',
-  '/assets/aistudio/digishop_favicon_5206958b.png',
 ];
 
 self.addEventListener('install', (event) => {
