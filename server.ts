@@ -1200,14 +1200,21 @@ app.post('/api/auth/forgot-password', async (req, res) => {
         expiresAt,
       });
 
-      const configuredPublicUrl = (process.env.PUBLIC_APP_URL || process.env.SITE_URL || '').trim();
-      const envAppUrl = (process.env.APP_URL || '').trim();
+      const cleanBaseUrl = (value: string) =>
+        value
+          .trim()
+          .replace(/^['"]+|['"]+$/g, '')
+          .trim()
+          .replace(/\/+$/, '');
+      const isHttpUrl = (url: string) => /^https?:\/\/[^\s]+$/i.test(url);
+      const configuredPublicUrl = cleanBaseUrl(process.env.PUBLIC_APP_URL || process.env.SITE_URL || '');
+      const envAppUrl = cleanBaseUrl(process.env.APP_URL || '');
       const isPrivatePreviewHost = (url: string) =>
         /^https?:\/\/ais-(dev|pre)-[^/]+\.run\.app/i.test(url);
-      const appBase = (
-        configuredPublicUrl ||
-        (envAppUrl && !isPrivatePreviewHost(envAppUrl) ? envAppUrl : 'https://shop.digishebabd.com')
-      ).replace(/\/+$/, '');
+      const appBase =
+        (isHttpUrl(configuredPublicUrl) ? configuredPublicUrl : '') ||
+        (isHttpUrl(envAppUrl) && !isPrivatePreviewHost(envAppUrl) ? envAppUrl : '') ||
+        'https://shop.digishebabd.com';
       const resetUrl = `${appBase}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
       const mailRes = await sendPasswordResetEmail({

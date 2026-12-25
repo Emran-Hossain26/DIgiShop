@@ -81,6 +81,10 @@ export async function sendPasswordResetEmail(params: {
               Reset My Password
             </a>
           </div>
+          <p style="margin:0 0 18px;font-size:12px;line-height:1.6;color:#64748b;word-break:break-all;">
+            Button not working? Copy and open this link in your browser:<br />
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:#16A34A;text-decoration:underline;">${safeUrl}</a>
+          </p>
           <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 18px;" />
           <p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#64748b;">
             If you didn't request this, you can safely ignore this email — your password will stay unchanged.
