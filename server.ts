@@ -70,7 +70,7 @@ import { loadPublicReadinessOverlay, registerReadinessRoutes } from './src/serve
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '10mb' }));
 
@@ -4227,7 +4227,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Server boot error:', err);
-  process.exit(1);
-});
+if (process.env.VERCEL !== '1') {
+  startServer().catch((err) => {
+    console.error('Server boot error:', err);
+    process.exit(1);
+  });
+}
