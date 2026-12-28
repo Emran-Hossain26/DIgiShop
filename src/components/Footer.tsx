@@ -90,7 +90,7 @@ export function Footer({
               <Facebook className="w-4 h-4" />
             </a>
             <a
-              href="https://www.youtube.com"
+              href="https://www.youtube.com/@digishebabd"
               target="_blank"
               rel="noreferrer"
               aria-label="YouTube"
