@@ -428,19 +428,34 @@ async function getTrustBadges() {
   return Array.isArray(items) && items.length > 0 ? items : DEFAULT_TRUST_BADGES;
 }
 
-async function hydrateProducts(
-  productRows: Array<typeof products.$inferSelect>,
-  options: { includePrivate?: boolean } = {},
-) {
-  if (productRows.length === 0) return [];
-  const productIds = productRows.map((p) => p.id);
-  const [variants, catRows, brandRows, vendorRows, activeBoosts] = await Promise.all([
-    db.select().from(productVariants).where(inArray(productVariants.productId, productIds)).orderBy(asc(productVariants.id)),
+type ProductHydrationDeps = {
+  catRows: Array<typeof categories.$inferSelect>;
+  brandRows: Array<typeof brands.$inferSelect>;
+  vendorRows: Array<typeof vendors.$inferSelect>;
+};
+
+async function fetchProductHydrationDeps(preloaded?: ProductHydrationDeps): Promise<ProductHydrationDeps> {
+  if (preloaded) return preloaded;
+  const [catRows, brandRows, vendorRows] = await Promise.all([
     db.select().from(categories),
     db.select().from(brands),
     db.select().from(vendors),
+  ]);
+  return { catRows, brandRows, vendorRows };
+}
+
+async function hydrateProducts(
+  productRows: Array<typeof products.$inferSelect>,
+  options: { includePrivate?: boolean; preloaded?: ProductHydrationDeps } = {},
+) {
+  if (productRows.length === 0) return [];
+  const productIds = productRows.map((p) => p.id);
+  const depsPromise = fetchProductHydrationDeps(options.preloaded);
+  const [variants, activeBoosts] = await Promise.all([
+    db.select().from(productVariants).where(inArray(productVariants.productId, productIds)).orderBy(asc(productVariants.id)),
     db.select().from(sponsoredSlots).where(and(eq(sponsoredSlots.status, 'active'), inArray(sponsoredSlots.productId, productIds))),
   ]);
+  const { catRows, brandRows, vendorRows } = await depsPromise;
 
   const catById = new Map(catRows.map((c) => [c.id, c]));
   const brandById = new Map(brandRows.map((b) => [b.id, b]));
@@ -558,8 +573,10 @@ app.use('/api', async (_req, res, next) => {
 app.get('/api/storefront', async (_req, res) => {
   try {
     await syncSponsoredSlotStatuses();
+    // Fetch all categories/vendors (not filtered) so product hydration can resolve
+    // parent categories and vendor info; the response filters to active/approved only.
     const [catRows, brandRows, bannerRows, basePromo, readinessOverlay, trustBadges, prodRows, vendorRows, activeBoosts] = await Promise.all([
-      db.select().from(categories).where(eq(categories.isActive, true)).orderBy(asc(categories.sortOrder), asc(categories.id)),
+      db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),
       db.select().from(brands).orderBy(asc(brands.name)),
       db.select().from(cmsBanners).where(eq(cmsBanners.isActive, true)).orderBy(asc(cmsBanners.sortOrder), asc(cmsBanners.id)),
       getPromoConfig(),
@@ -570,7 +587,7 @@ app.get('/api/storefront', async (_req, res) => {
         .from(products)
         .where(and(eq(products.isActive, true), eq(products.isDeleted, false), inArray(products.approvalStatus, ['published', 'out_of_stock'])))
         .orderBy(desc(products.isFeatured), asc(products.id)),
-      db.select().from(vendors).where(eq(vendors.status, 'approved')).orderBy(desc(vendors.isVerified), desc(vendors.rating), asc(vendors.id)),
+      db.select().from(vendors).orderBy(desc(vendors.isVerified), desc(vendors.rating), asc(vendors.id)),
       db.select().from(sponsoredSlots).where(eq(sponsoredSlots.status, 'active')).orderBy(desc(sponsoredSlots.startDate)),
     ]);
     const promo = { ...basePromo, ...readinessOverlay };
@@ -579,9 +596,9 @@ app.get('/api/storefront', async (_req, res) => {
     for (const p of prodRows) {
       if (p.vendorId) countByVendor.set(p.vendorId, (countByVendor.get(p.vendorId) ?? 0) + 1);
     }
-    const vendorById = new Map(vendorRows.map((v) => [v.id, v]));
+    const vendorById = new Map(vendorRows.filter((v) => v.status === 'approved').map((v) => [v.id, v]));
     const prodById = new Map(prodRows.map((p) => [p.id, p]));
-    const catById = new Map(catRows.map((c) => [c.id, c]));
+    const catById = new Map(catRows.filter((c) => c.isActive).map((c) => [c.id, c]));
 
     const hydratedSlots = activeBoosts
       .map((s) => {
@@ -628,13 +645,13 @@ app.get('/api/storefront', async (_req, res) => {
 
     // Serve all active CMS hero banners in priority order (official, seasonal, vendor, sponsored)
     res.json({
-      categories: catRows,
+      categories: catRows.filter((c) => c.isActive),
       brands: brandRows,
       banners: bannerRows,
       promo,
       trustBadges,
-      vendors: vendorRows.map((v) => toPublicVendor(v, countByVendor.get(v.id) ?? 0)),
-      products: await hydrateProducts(prodRows),
+      vendors: vendorRows.filter((v) => v.status === 'approved').map((v) => toPublicVendor(v, countByVendor.get(v.id) ?? 0)),
+      products: await hydrateProducts(prodRows, { preloaded: { catRows, brandRows, vendorRows } }),
       sponsoredSlots: hydratedSlots,
     });
   } catch (error) {
