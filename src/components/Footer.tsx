@@ -81,7 +81,7 @@ export function Footer({
           </a>
           <div className="flex items-center gap-2.5 pt-1">
             <a
-              href="https://www.facebook.com"
+              href="https://www.facebook.com/shop.digisheba/"
               target="_blank"
               rel="noreferrer"
               aria-label="Facebook"
