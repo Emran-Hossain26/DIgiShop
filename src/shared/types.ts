@@ -1,6 +1,6 @@
 export type Language = 'en' | 'bn';
 export type UserRole = 'customer' | 'vendor' | 'staff' | 'moderator' | 'admin';
-export type VendorStatus = 'pending' | 'approved' | 'suspended';
+export type VendorStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
 export type SubOrderStatus = 'pending' | 'accepted' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
 export type PaymentMethod = 'cod' | 'bkash' | 'nagad' | 'rocket' | 'sslcommerz' | 'shurjopay' | 'aamarpay';
@@ -76,6 +76,8 @@ export interface VendorDTO {
   address: string;
   district: string;
   nidOrTradeLicense?: string;
+  nidNumber?: string;
+  tradeLicenseNumber?: string;
   telegramChatId: string;
   status: VendorStatus;
   isVerified: boolean;
@@ -84,11 +86,98 @@ export interface VendorDTO {
   insideDhakaFee: number;
   outsideDhakaFee: number;
   bannerNote: string;
+  adminNotes?: string;
+  rejectionReason?: string;
+  reviewedBy?: string;
+  reviewedAt?: string | null;
   cityArea?: string;
   totalSold?: number;
   rating: number;
   productCount?: number;
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface VendorDocumentDTO {
+  id: number;
+  vendorId: number;
+  docType: 'nid' | 'trade_license' | 'other';
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+export interface VendorDetailDTO {
+  vendor: VendorDTO & {
+    linkedUser: {
+      id: number;
+      email: string;
+      name: string;
+      phone: string;
+      role: UserRole;
+      hasPassword: boolean;
+      hasGoogle: boolean;
+    } | null;
+    documents: VendorDocumentDTO[];
+  };
+  wallet: {
+    grossSales: number;
+    totalCommission: number;
+    totalEarning: number;
+    pendingEscrow: number;
+    totalRefunds: number;
+    totalBoostSpend: number;
+    totalPaidOut: number;
+    netPayable: number;
+  };
+  summary: {
+    productCount: number;
+    activeProductCount: number;
+    subOrderCount: number;
+    deliveredSubOrderCount: number;
+    pendingSubOrderCount: number;
+  };
+  recentProducts: Array<{
+    id: number;
+    nameEn: string;
+    sku: string;
+    regularPrice: number;
+    salePrice: number | null;
+    stockQty: number;
+    approvalStatus: ApprovalStatus;
+    isActive: boolean;
+    createdAt: string;
+  }>;
+  recentSubOrders: Array<{
+    id: number;
+    subOrderCode: string;
+    orderCode: string;
+    customerName: string;
+    subtotal: number;
+    commissionAmount: number;
+    vendorEarning: number;
+    status: SubOrderStatus;
+    createdAt: string;
+  }>;
+  payouts: Array<{
+    id: number;
+    amount: number;
+    method: 'bkash' | 'nagad' | 'bank';
+    reference: string;
+    status: 'pending' | 'paid';
+    note: string;
+    createdAt: string;
+    paidAt: string | null;
+  }>;
+  timeline: Array<{
+    id: number;
+    action: string;
+    actorName: string;
+    actorRole: string;
+    summary: string;
+    createdAt: string;
+  }>;
 }
 
 export interface PublicVendorDTO {
@@ -787,6 +876,7 @@ export type ActiveRoute =
   | { view: 'sellers' }
   | { view: 'seller'; slug: string }
   | { view: 'become_vendor' }
+  | { view: 'vendor_invite'; token: string }
   | { view: 'info'; slug: string }
   | { view: 'dashboard'; tab?: 'orders' | 'addresses' | 'wishlist' | 'alerts' | 'returns' | 'profile' }
   | { view: 'vendor'; tab?: 'overview' | 'orders' | 'products' | 'qa' | 'qa_coupons' | 'boost' | 'coupons' | 'wallet' | 'delivery_telegram' | 'settings' }

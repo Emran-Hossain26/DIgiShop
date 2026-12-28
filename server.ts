@@ -34,8 +34,10 @@ import {
   siteSettings,
   sponsoredSlots,
   users,
+  vendorDocuments,
   vendorPayouts,
   vendorSubOrders,
+  vendorTokens,
   vendors,
   wishlists,
   type BoostStatus,
@@ -68,7 +70,23 @@ import {
   recordStockHistoryEntry,
 } from './src/server/readiness.ts';
 import { loadPublicReadinessOverlay, registerReadinessRoutes } from './src/server/readinessRoutes.ts';
-import { sendPasswordResetEmail } from './src/server/mailer.ts';
+import {
+  sendPasswordResetEmail,
+  sendVendorApplicationLinkEmail,
+  sendVendorApplicationReceivedEmail,
+  sendVendorApprovedEmail,
+  sendVendorApprovedInviteEmail,
+  sendVendorRejectedEmail,
+  sendVendorSuspendedEmail,
+} from './src/server/mailer.ts';
+import {
+  createVendorToken,
+  getValidVendorToken,
+  linkVendorToUserAccount,
+  markVendorTokenUsed,
+  normalizeEmail,
+  resolvePublicBaseUrl,
+} from './src/server/vendorOnboarding.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -291,6 +309,111 @@ async function logAudit(
   } catch (error) {
     console.error('Failed to write audit log:', error);
   }
+}
+
+function serializeUser(u: {
+  id: number;
+  uid: string;
+  email: string;
+  name: string;
+  phone: string;
+  role: UserRole;
+  permissions: UserPermissions;
+  isDemo: boolean;
+  avatarUrl: string | null;
+}) {
+  return {
+    id: u.id,
+    uid: u.uid,
+    email: u.email,
+    name: u.name,
+    phone: u.phone,
+    role: u.role,
+    permissions: resolveEffectivePermissions(u.role, u.permissions),
+    isDemo: u.isDemo,
+    avatarUrl: u.avatarUrl,
+  };
+}
+
+async function writeVendorAudit(
+  actor: AuthenticatedUser | null,
+  action: string,
+  vendorId: number | string,
+  summary: string,
+  diffJson: Record<string, unknown> = {},
+): Promise<void> {
+  try {
+    await db.insert(auditLogs).values({
+      actorUserId: actor?.id ?? null,
+      actorName: actor?.name ?? 'Applicant',
+      actorRole: actor?.role ?? 'public',
+      action,
+      entityType: 'vendor',
+      entityId: String(vendorId),
+      summary,
+      diffJson,
+    });
+  } catch (error) {
+    console.error('Failed to write vendor audit log:', error);
+  }
+}
+
+const ALLOWED_VENDOR_DOC_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+const MAX_VENDOR_DOC_BYTES = 2 * 1024 * 1024;
+const MAX_VENDOR_DOCS_PER_APPLICATION = 3;
+
+interface VendorDocumentInput {
+  docType: 'nid' | 'trade_license' | 'other';
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  dataBase64: string;
+}
+
+function parseVendorDocumentsInput(raw: unknown): { documents: VendorDocumentInput[]; error?: string } {
+  if (!raw) return { documents: [] };
+  if (!Array.isArray(raw)) return { documents: [], error: 'Invalid document payload.' };
+  if (raw.length > MAX_VENDOR_DOCS_PER_APPLICATION) {
+    return { documents: [], error: `You can upload up to ${MAX_VENDOR_DOCS_PER_APPLICATION} documents.` };
+  }
+  const documents: VendorDocumentInput[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const doc = item as Record<string, unknown>;
+    const rawDocType = String(doc.docType ?? 'other');
+    const docType: VendorDocumentInput['docType'] =
+      rawDocType === 'nid' || rawDocType === 'trade_license' ? rawDocType : 'other';
+    const fileName = String(doc.fileName ?? '').trim().slice(0, 160) || `${docType}-document`;
+    const mimeType = String(doc.mimeType ?? '').trim().toLowerCase();
+    if (!ALLOWED_VENDOR_DOC_MIME.has(mimeType)) {
+      return { documents: [], error: 'Documents must be JPG, PNG, WEBP or PDF files.' };
+    }
+    const rawBase64 = String(doc.dataBase64 ?? '').trim();
+    const base64 = rawBase64.includes(',') ? rawBase64.slice(rawBase64.indexOf(',') + 1) : rawBase64;
+    if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      return { documents: [], error: `Document "${fileName}" is not a valid file.` };
+    }
+    const byteSize = Buffer.from(base64, 'base64').length;
+    if (byteSize <= 0 || byteSize > MAX_VENDOR_DOC_BYTES) {
+      return { documents: [], error: `Document "${fileName}" must be 2 MB or smaller.` };
+    }
+    documents.push({ docType, fileName, mimeType, fileSize: byteSize, dataBase64: base64 });
+  }
+  return { documents };
+}
+
+function serializeVendor(v: typeof vendors.$inferSelect) {
+  return {
+    ...v,
+    createdAt: v.createdAt.toISOString(),
+    updatedAt: v.updatedAt ? v.updatedAt.toISOString() : v.createdAt.toISOString(),
+    reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
+  };
 }
 
 async function getPromoConfig() {
@@ -579,65 +702,430 @@ app.post('/api/boosts/:id/view', async (req, res) => {
   }
 });
 
-const vendorRegisterSchema = z.object({
-  shopName: z.string().trim().min(2).max(120),
-  ownerName: z.string().trim().min(2).max(100),
-  phone: z.string().trim().min(8).max(24),
-  email: z.string().trim().email(),
-  address: z.string().trim().min(5).max(260),
-  district: z.string().trim().min(2).max(60).default('Dhaka'),
-  telegramChatId: z.string().trim().max(80).default(''),
-  nidOrTradeLicense: z.string().trim().min(4).max(120),
-  bannerNote: z.string().trim().max(200).default(''),
-});
+const vendorRegisterSchema = z
+  .object({
+    shopName: z.string().trim().min(2).max(120),
+    ownerName: z.string().trim().min(2).max(100),
+    phone: z.string().trim().min(8).max(24),
+    email: z.string().trim().email(),
+    address: z.string().trim().min(5).max(260),
+    district: z.string().trim().min(2).max(60).default('Dhaka'),
+    telegramChatId: z.string().trim().max(80).optional().default(''),
+    nidOrTradeLicense: z.string().trim().max(120).optional().default(''),
+    nidNumber: z.string().trim().max(120).optional().default(''),
+    tradeLicenseNumber: z.string().trim().max(120).optional().default(''),
+    bannerNote: z.string().trim().max(200).optional().default(''),
+    documents: z.array(z.unknown()).max(MAX_VENDOR_DOCS_PER_APPLICATION).optional(),
+    applicationToken: z.string().trim().max(256).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasNid = data.nidNumber.replace(/\s+/g, '').length >= 4;
+    const hasTrade = data.tradeLicenseNumber.replace(/\s+/g, '').length >= 4;
+    const hasLegacy = data.nidOrTradeLicense.replace(/\s+/g, '').length >= 4;
+    if (!hasNid && !hasTrade && !hasLegacy) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Please enter a valid NID number or Trade License number.',
+        path: ['nidNumber'],
+      });
+    }
+  });
 
 app.post('/api/vendors/register', optionalAuth, async (req: AuthRequest, res) => {
   try {
     const parsed = vendorRegisterSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Please complete all required vendor application fields.' });
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Please complete all required vendor application fields.',
+      });
       return;
     }
     const data = parsed.data;
-    const baseSlug = slugify(data.shopName) || 'seller';
-    const existingSlug = await db.select().from(vendors).where(eq(vendors.slug, baseSlug)).limit(1);
-    const slug = existingSlug.length > 0 ? `${baseSlug}-${Math.floor(100 + Math.random() * 899)}` : baseSlug;
+    const rawDocCheck = parseVendorDocumentsInput(data.documents);
+    if (rawDocCheck.error) {
+      res.status(400).json({ error: rawDocCheck.error });
+      return;
+    }
+    const documents = rawDocCheck.documents;
+
+    // Resolve the owning account: signed-in user first, otherwise a valid
+    // one-time application link, otherwise an existing account matching the email.
+    let owningUserId: number | null = req.currentUser?.id ?? null;
+    let owningUser: typeof users.$inferSelect | null = null;
+    let applicationTokenId: number | null = null;
+
+    if (req.currentUser) {
+      const [u] = await db.select().from(users).where(eq(users.id, req.currentUser.id)).limit(1);
+      owningUser = u ?? null;
+    } else if (data.applicationToken) {
+      const tokenRow = await getValidVendorToken(data.applicationToken, 'application_link');
+      if (!tokenRow) {
+        res.status(400).json({ error: 'This vendor application link is invalid or has expired. Please sign in to continue.' });
+        return;
+      }
+      const [u] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
+      if (!u) {
+        res.status(400).json({ error: 'The account linked to this application link no longer exists.' });
+        return;
+      }
+      owningUserId = u.id;
+      owningUser = u;
+      applicationTokenId = tokenRow.id;
+    }
+
+    const effectiveEmail = normalizeEmail(owningUser ? owningUser.email : data.email);
+    if (!owningUser) {
+      const [byEmailUser] = await db
+        .select()
+        .from(users)
+        .where(sql`lower(${users.email}) = ${effectiveEmail}`)
+        .limit(1);
+      if (byEmailUser) {
+        owningUserId = byEmailUser.id;
+        owningUser = byEmailUser;
+      }
+    }
+
+    const nidNumber = data.nidNumber.trim();
+    const tradeLicenseNumber = data.tradeLicenseNumber.trim();
+    const legacyCombined =
+      data.nidOrTradeLicense.trim() ||
+      [nidNumber ? `NID: ${nidNumber}` : '', tradeLicenseNumber ? `Trade License: ${tradeLicenseNumber}` : '']
+        .filter(Boolean)
+        .join(' | ');
+
+    // Ownership collision checks: one account = one vendor shop, one email = one active application.
+    let existing: typeof vendors.$inferSelect | null = null;
+    if (owningUserId) {
+      const [byUser] = await db.select().from(vendors).where(eq(vendors.userId, owningUserId)).limit(1);
+      if (byUser) existing = byUser;
+    }
+    if (!existing) {
+      const [unlinked] = await db
+        .select()
+        .from(vendors)
+        .where(and(isNull(vendors.userId), sql`lower(${vendors.email}) = ${effectiveEmail}`))
+        .orderBy(desc(vendors.createdAt))
+        .limit(1);
+      if (unlinked) existing = unlinked;
+    }
+    if (existing && existing.userId === null && owningUserId) {
+      const [ownerCollision] = await db
+        .select({ id: vendors.id })
+        .from(vendors)
+        .where(eq(vendors.userId, owningUserId))
+        .limit(1);
+      if (ownerCollision && ownerCollision.id !== existing.id) {
+        res.status(409).json({ error: 'This account already owns a vendor shop.' });
+        return;
+      }
+    }
+
+    if (existing && existing.status !== 'rejected') {
+      const statusMessages: Record<string, string> = {
+        pending: 'Your vendor application is already waiting for admin approval.',
+        approved: 'This account already has an approved vendor shop.',
+        suspended: 'This vendor shop is currently suspended. Please contact DigiShop support.',
+      };
+      res.status(409).json({
+        error: statusMessages[existing.status] ?? 'A vendor application already exists for this email.',
+        vendorStatus: existing.status,
+      });
+      return;
+    }
 
     const tgConfig = await getTelegramSettings();
-    const [created] = await db
-      .insert(vendors)
-      .values({
-        userId: req.currentUser?.id ?? null,
-        slug,
-        shopName: data.shopName,
-        ownerName: data.ownerName,
-        phone: data.phone,
-        email: data.email.toLowerCase(),
-        address: data.address,
-        district: data.district,
-        nidOrTradeLicense: data.nidOrTradeLicense,
-        telegramChatId: data.telegramChatId,
-        bannerNote: data.bannerNote,
-        status: 'pending',
-        isVerified: false,
-        commissionPercent: tgConfig.defaultCommissionPercent,
-        freeDeliveryMinOrder: 3000,
-        insideDhakaFee: 70,
-        outsideDhakaFee: 130,
-        rating: 45,
-      })
-      .returning();
+    const baseFields = {
+      userId: owningUserId,
+      shopName: data.shopName,
+      ownerName: data.ownerName,
+      phone: data.phone,
+      email: effectiveEmail,
+      address: data.address,
+      district: data.district,
+      nidNumber,
+      tradeLicenseNumber,
+      nidOrTradeLicense: legacyCombined,
+      telegramChatId: data.telegramChatId,
+      bannerNote: data.bannerNote,
+      status: 'pending' as VendorStatus,
+      isVerified: false,
+      rejectionReason: '',
+      reviewedBy: '',
+      reviewedAt: null,
+      updatedAt: new Date(),
+    };
 
-    res.status(201).json({
-      vendor: {
-        ...created,
-        createdAt: created.createdAt.toISOString(),
-      },
-      message: 'Application submitted! Admin will review and approve your shop shortly.',
+    let vendorRow: typeof vendors.$inferSelect;
+    let isReapplication = false;
+
+    if (existing) {
+      isReapplication = true;
+      await db.delete(vendorDocuments).where(eq(vendorDocuments.vendorId, existing.id));
+      const [updated] = await db
+        .update(vendors)
+        .set(baseFields)
+        .where(eq(vendors.id, existing.id))
+        .returning();
+      vendorRow = updated;
+    } else {
+      const baseSlug = slugify(data.shopName) || 'seller';
+      let slug = baseSlug;
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const [taken] = await db.select({ id: vendors.id }).from(vendors).where(eq(vendors.slug, slug)).limit(1);
+        if (!taken) break;
+        slug = `${baseSlug}-${Math.floor(100 + Math.random() * 899)}`;
+      }
+      const [created] = await db
+        .insert(vendors)
+        .values({
+          ...baseFields,
+          slug,
+          commissionPercent: tgConfig.defaultCommissionPercent,
+          freeDeliveryMinOrder: 3000,
+          insideDhakaFee: 70,
+          outsideDhakaFee: 130,
+          rating: 45,
+        })
+        .returning();
+      vendorRow = created;
+    }
+
+    if (documents.length > 0) {
+      await db.insert(vendorDocuments).values(
+        documents.map((doc) => ({
+          vendorId: vendorRow.id,
+          docType: doc.docType,
+          fileName: doc.fileName,
+          mimeType: doc.mimeType,
+          fileSize: doc.fileSize,
+          dataBase64: doc.dataBase64,
+        })),
+      );
+    }
+
+    if (applicationTokenId) {
+      await markVendorTokenUsed(applicationTokenId);
+    }
+
+    await writeVendorAudit(
+      req.currentUser ?? null,
+      isReapplication ? 'VENDOR_REAPPLICATION' : 'VENDOR_APPLICATION',
+      vendorRow.id,
+      `${isReapplication ? 'Re-submitted' : 'Submitted'} vendor application for ${vendorRow.shopName} (${effectiveEmail}) via ${owningUser ? 'account' : 'anonymous form'}`,
+      { vendorId: vendorRow.id, email: effectiveEmail, documents: documents.length },
+    );
+
+    const appBase = resolvePublicBaseUrl();
+    const mailRes = await sendVendorApplicationReceivedEmail({
+      to: effectiveEmail,
+      recipientName: data.ownerName || owningUser?.name || 'Seller',
+      shopName: vendorRow.shopName,
+      vendorId: vendorRow.id,
+      statusUrl: owningUser ? `${appBase}/become-vendor` : appBase,
+    });
+
+    res.status(existing ? 200 : 201).json({
+      vendor: serializeVendor(vendorRow),
+      message: owningUser
+        ? 'Application submitted! It is waiting for admin approval. Check your email for confirmation.'
+        : 'Application submitted! It is waiting for admin approval. Once approved, we will email a secure link to create your account password.',
+      emailSent: mailRes.sent,
+      emailProvider: mailRes.provider ?? null,
     });
   } catch (error) {
     console.error('Vendor registration failed:', error);
     res.status(500).json({ error: 'Could not submit vendor application.' });
+  }
+});
+
+app.get('/api/vendor-onboarding/application-link', async (req, res) => {
+  try {
+    const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    if (!token) {
+      res.status(400).json({ error: 'Application link token is required.' });
+      return;
+    }
+    const tokenRow = await getValidVendorToken(token, 'application_link');
+    if (!tokenRow) {
+      res.status(400).json({ error: 'This vendor application link is invalid or has expired. Please sign in to continue.' });
+      return;
+    }
+    const [account] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
+    if (!account) {
+      res.status(404).json({ error: 'The account linked to this application link no longer exists.' });
+      return;
+    }
+    const [existingVendor] = await db.select().from(vendors).where(eq(vendors.userId, account.id)).limit(1);
+    res.json({
+      account: {
+        name: account.name,
+        email: account.email,
+        phone: account.phone,
+      },
+      vendorStatus: existingVendor?.status ?? null,
+    });
+  } catch (error) {
+    console.error('Application link lookup failed:', error);
+    res.status(500).json({ error: 'Could not verify the application link.' });
+  }
+});
+
+app.get('/api/vendor-onboarding/my-application', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const [userRow] = await db.select().from(users).where(eq(users.id, req.currentUser!.id)).limit(1);
+    if (!userRow) {
+      res.json({ vendor: null });
+      return;
+    }
+    // Auto-link any same-email unlinked application as a fallback.
+    const linked = await linkVendorToUserAccount(userRow);
+    const vendor = linked.vendor;
+    if (!vendor) {
+      res.json({ vendor: null });
+      return;
+    }
+    const docs = await db
+      .select({
+        id: vendorDocuments.id,
+        docType: vendorDocuments.docType,
+        fileName: vendorDocuments.fileName,
+        mimeType: vendorDocuments.mimeType,
+        fileSize: vendorDocuments.fileSize,
+        createdAt: vendorDocuments.createdAt,
+      })
+      .from(vendorDocuments)
+      .where(eq(vendorDocuments.vendorId, vendor.id));
+    res.json({
+      vendor: serializeVendor(vendor),
+      documents: docs.map((doc) => ({ ...doc, createdAt: doc.createdAt.toISOString() })),
+    });
+  } catch (error) {
+    console.error('My vendor application lookup failed:', error);
+    res.status(500).json({ error: 'Could not load your vendor application.' });
+  }
+});
+
+app.get('/api/vendor-onboarding/invite/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    const tokenRow = await getValidVendorToken(token, 'set_password');
+    if (!tokenRow) {
+      res.status(400).json({ error: 'This invitation link is invalid or has expired.' });
+      return;
+    }
+    const [account] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
+    if (!account) {
+      res.status(404).json({ error: 'The account for this invitation no longer exists.' });
+      return;
+    }
+    const [vendor] = tokenRow.vendorId
+      ? await db.select().from(vendors).where(eq(vendors.id, tokenRow.vendorId)).limit(1)
+      : [];
+    if (vendor && vendor.status !== 'approved') {
+      res.status(400).json({ error: `Your vendor application is currently ${vendor.status}. Please contact support.` });
+      return;
+    }
+    res.json({
+      account: {
+        name: account.name,
+        email: account.email,
+        hasPassword: Boolean(account.passwordHash),
+      },
+      vendor: vendor ? { id: vendor.id, shopName: vendor.shopName, status: vendor.status } : null,
+      expiresAt: tokenRow.expiresAt.toISOString(),
+    });
+  } catch (error) {
+    console.error('Vendor invite lookup failed:', error);
+    res.status(500).json({ error: 'Could not verify the invitation link.' });
+  }
+});
+
+const vendorInviteAcceptSchema = z.object({
+  token: z.string().trim().min(32, 'Invalid or expired invitation link.').max(256),
+  password: z.string().min(8, 'Password must be at least 8 characters long.').max(200),
+});
+
+app.post('/api/vendor-onboarding/invite/accept', async (req, res) => {
+  try {
+    const parsed = vendorInviteAcceptSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid invitation request.' });
+      return;
+    }
+    const tokenRow = await getValidVendorToken(parsed.data.token, 'set_password');
+    if (!tokenRow) {
+      res.status(400).json({ error: 'This invitation link is invalid or has expired. Please contact DigiShop support.' });
+      return;
+    }
+    const [account] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
+    if (!account) {
+      res.status(404).json({ error: 'The account for this invitation no longer exists.' });
+      return;
+    }
+    if (tokenRow.vendorId) {
+      const [vendor] = await db.select().from(vendors).where(eq(vendors.id, tokenRow.vendorId)).limit(1);
+      if (!vendor || vendor.status !== 'approved') {
+        res.status(400).json({ error: 'Your vendor application is not approved yet.' });
+        return;
+      }
+      if (vendor.userId !== account.id) {
+        await db.update(vendors).set({ userId: account.id, updatedAt: new Date() }).where(eq(vendors.id, vendor.id));
+      }
+    }
+
+    const now = new Date();
+    const passwordHash = hashPassword(parsed.data.password);
+    const [updatedUser] = await db
+      .update(users)
+      .set({
+        passwordHash,
+        role: account.role === 'customer' ? 'vendor' : account.role,
+        permissions:
+          account.role === 'customer'
+            ? { ...DEFAULT_VENDOR_PERMISSIONS }
+            : defaultPermissionsForRole(account.role),
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        updatedAt: now,
+      })
+      .where(eq(users.id, account.id))
+      .returning();
+
+    await markVendorTokenUsed(tokenRow.id);
+
+    // Revoke older sessions, then issue a fresh session so the vendor lands in their dashboard.
+    await db
+      .update(authSessions)
+      .set({ revokedAt: now })
+      .where(and(eq(authSessions.userId, account.id), isNull(authSessions.revokedAt)));
+
+    const sessionToken = `dsb_${crypto.randomBytes(32).toString('hex')}`;
+    const expiresAt = new Date(Date.now() + 72 * 3600_000);
+    await db.insert(authSessions).values({
+      token: sessionToken,
+      userId: account.id,
+      ipAddress: String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim().slice(0, 64),
+      userAgent: String(req.headers['user-agent'] ?? 'Browser').slice(0, 180),
+      expiresAt,
+    });
+
+    await writeVendorAudit(
+      null,
+      'VENDOR_INVITE_ACCEPTED',
+      tokenRow.vendorId ?? account.id,
+      `${updatedUser.name} (${updatedUser.email}) accepted vendor invite and set their password`,
+      { userId: account.id, vendorId: tokenRow.vendorId ?? null },
+    );
+
+    res.json({
+      token: sessionToken,
+      user: serializeUser(updatedUser),
+      message: 'Your vendor account is active. Welcome to your Vendor Desk!',
+    });
+  } catch (error) {
+    console.error('Vendor invite accept failed:', error);
+    res.status(500).json({ error: 'Could not activate your vendor account. Please try again.' });
   }
 });
 
@@ -1038,6 +1526,7 @@ const registerSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address.').max(160),
   phone: z.string().trim().max(32).optional().default(''),
   password: z.string().min(8, 'Password must be at least 8 characters long.').max(200),
+  becomeVendor: z.boolean().optional().default(false),
 });
 
 app.post('/api/auth/register', async (req, res) => {
@@ -1081,19 +1570,36 @@ app.post('/api/auth/register', async (req, res) => {
       expiresAt,
     });
 
+    // Auto-link any vendor application submitted earlier with this same email.
+    const linked = await linkVendorToUserAccount(created);
+
+    let vendorLinkSent = false;
+    let vendorLinkUrl: string | null = null;
+    if (parsed.data.becomeVendor) {
+      const rawToken = await createVendorToken({
+        userId: created.id,
+        vendorId: linked.vendor?.id ?? null,
+        purpose: 'application_link',
+        ttlMs: 7 * 24 * 3600_000,
+      });
+      vendorLinkUrl = `${resolvePublicBaseUrl()}/become-vendor?token=${encodeURIComponent(rawToken)}`;
+      const mailRes = await sendVendorApplicationLinkEmail({
+        to: created.email,
+        recipientName: created.name,
+        applyUrl: vendorLinkUrl,
+      });
+      vendorLinkSent = mailRes.sent;
+      if (!mailRes.sent) {
+        console.warn(`Vendor registration link email skipped for user #${created.id}: ${mailRes.reason ?? 'unknown'}`);
+      }
+    }
+
     res.status(201).json({
       token,
-      user: {
-        id: created.id,
-        uid: created.uid,
-        email: created.email,
-        name: created.name,
-        phone: created.phone,
-        role: created.role,
-        permissions: resolveEffectivePermissions(created.role, created.permissions),
-        isDemo: created.isDemo,
-        avatarUrl: created.avatarUrl,
-      },
+      user: serializeUser(linked.user),
+      becomeVendor: parsed.data.becomeVendor,
+      linkedVendorStatus: linked.vendor?.status ?? null,
+      vendorLinkSent,
     });
   } catch (error) {
     console.error('Registration failed:', error);
@@ -1106,35 +1612,37 @@ async function handleAuthSync(req: AuthRequest, res: express.Response) {
   try {
     const incomingName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const incomingPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
-    const user = req.currentUser!;
-    if ((incomingName && incomingName.length >= 2 && user.name !== incomingName) || (incomingPhone && !user.phone)) {
+    let baseUser = req.currentUser!;
+    if ((incomingName && incomingName.length >= 2 && baseUser.name !== incomingName) || (incomingPhone && !baseUser.phone)) {
       const [updated] = await db
         .update(users)
         .set({
-          name: incomingName && incomingName.length >= 2 ? incomingName : user.name,
-          phone: user.phone || incomingPhone,
+          name: incomingName && incomingName.length >= 2 ? incomingName : baseUser.name,
+          phone: baseUser.phone || incomingPhone,
           updatedAt: new Date(),
         })
-        .where(eq(users.id, user.id))
+        .where(eq(users.id, baseUser.id))
         .returning();
       if (updated) {
-        res.json({
-          user: {
-            id: updated.id,
-            uid: updated.uid,
-            email: updated.email,
-            name: updated.name,
-            phone: updated.phone,
-            role: updated.role,
-            permissions: resolveEffectivePermissions(updated.role, updated.permissions),
-            isDemo: updated.isDemo,
-            avatarUrl: updated.avatarUrl,
-          },
-        });
-        return;
+        baseUser = {
+          id: updated.id,
+          uid: updated.uid,
+          email: updated.email,
+          name: updated.name,
+          phone: updated.phone,
+          role: updated.role,
+          permissions: resolveEffectivePermissions(updated.role, updated.permissions),
+          isDemo: updated.isDemo,
+          avatarUrl: updated.avatarUrl,
+        };
       }
     }
-    res.json({ user });
+    // Auto-link any matching vendor application (including approved shops awaiting an account).
+    const linked = await linkVendorToUserAccount(baseUser);
+    res.json({
+      user: serializeUser(linked.user),
+      linkedVendorStatus: linked.vendor?.status ?? null,
+    });
   } catch (error) {
     console.error('Auth sync failed:', error);
     res.status(500).json({ error: 'Failed to sync user profile.' });
@@ -1223,8 +1731,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
         resetUrl,
       });
 
-      if (!mailRes.sent && mailRes.reason === 'smtp_not_configured') {
-        console.warn('Password reset email skipped: SMTP_USER/SMTP_PASS not configured.');
+      if (!mailRes.sent && mailRes.reason === 'email_not_configured') {
+        console.warn('Password reset email skipped: no email provider/SMTP is configured.');
       }
     }
   } catch (error) {
@@ -3885,7 +4393,7 @@ app.get('/api/admin/vendors', requireRole(['admin']), async (_req, res) => {
         const productCount = prodRows.filter((p) => p.vendorId === v.id).length;
         const wallet = await computeVendorWallet(v.id);
         return {
-          ...v,
+          ...serializeVendor(v),
           productCount,
           grossSales: wallet.grossSales,
           totalCommission: wallet.totalCommission,
@@ -3893,7 +4401,6 @@ app.get('/api/admin/vendors', requireRole(['admin']), async (_req, res) => {
           totalRefunds: wallet.totalRefunds,
           totalPaidOut: wallet.totalPaidOut,
           netPayable: wallet.netPayable,
-          createdAt: v.createdAt.toISOString(),
         };
       }),
     );
@@ -3913,6 +4420,185 @@ app.get('/api/admin/vendors', requireRole(['admin']), async (_req, res) => {
   }
 });
 
+app.get('/api/admin/vendors/:id', requireRole(['admin']), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid vendor id.' });
+      return;
+    }
+    const [vendor] = await db.select().from(vendors).where(eq(vendors.id, id)).limit(1);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor not found.' });
+      return;
+    }
+    const [linkedUserRows, docRows, wallet, prodRows, subRows, payoutRows, timelineRows] = await Promise.all([
+      vendor.userId ? db.select().from(users).where(eq(users.id, vendor.userId)).limit(1) : Promise.resolve([]),
+      db.select().from(vendorDocuments).where(eq(vendorDocuments.vendorId, vendor.id)).orderBy(desc(vendorDocuments.createdAt)),
+      computeVendorWallet(vendor.id),
+      db.select().from(products).where(eq(products.vendorId, vendor.id)).orderBy(desc(products.createdAt)).limit(8),
+      db.select().from(vendorSubOrders).where(eq(vendorSubOrders.vendorId, vendor.id)).orderBy(desc(vendorSubOrders.createdAt)).limit(10),
+      db.select().from(vendorPayouts).where(eq(vendorPayouts.vendorId, vendor.id)).orderBy(desc(vendorPayouts.createdAt)).limit(10),
+      db
+        .select()
+        .from(auditLogs)
+        .where(and(eq(auditLogs.entityType, 'vendor'), inArray(auditLogs.entityId, [String(vendor.id), vendor.slug])))
+        .orderBy(desc(auditLogs.createdAt))
+        .limit(60),
+    ]);
+
+    const orderIds = subRows.map((s) => s.orderId);
+    const orderRows = orderIds.length
+      ? await db.select({ id: orders.id, orderCode: orders.orderCode }).from(orders).where(inArray(orders.id, orderIds))
+      : [];
+    const orderCodeById = new Map(orderRows.map((o) => [o.id, o.orderCode]));
+    const linkedUser = linkedUserRows[0]
+      ? {
+          id: linkedUserRows[0].id,
+          email: linkedUserRows[0].email,
+          name: linkedUserRows[0].name,
+          phone: linkedUserRows[0].phone,
+          role: linkedUserRows[0].role,
+          hasPassword: Boolean(linkedUserRows[0].passwordHash),
+          hasGoogle: Boolean(linkedUserRows[0].firebaseUid),
+        }
+      : null;
+
+    const timeline = timelineRows.map((t) => ({
+      id: t.id,
+      action: t.action,
+      actorName: t.actorName,
+      actorRole: t.actorRole,
+      summary: t.summary,
+      createdAt: t.createdAt.toISOString(),
+    }));
+    if (!timeline.some((t) => t.action === 'VENDOR_APPLICATION')) {
+      timeline.push({
+        id: 0,
+        action: 'VENDOR_APPLICATION',
+        actorName: vendor.ownerName,
+        actorRole: 'applicant',
+        summary: `Vendor application created for ${vendor.shopName}`,
+        createdAt: vendor.createdAt.toISOString(),
+      });
+    }
+
+    res.json({
+      vendor: {
+        ...serializeVendor(vendor),
+        linkedUser,
+        documents: docRows.map((doc) => ({
+          id: doc.id,
+          vendorId: doc.vendorId,
+          docType: doc.docType,
+          fileName: doc.fileName,
+          mimeType: doc.mimeType,
+          fileSize: doc.fileSize,
+          createdAt: doc.createdAt.toISOString(),
+        })),
+      },
+      wallet,
+      summary: {
+        productCount: prodRows.length,
+        activeProductCount: prodRows.filter((p) => p.isActive).length,
+        subOrderCount: subRows.length,
+        deliveredSubOrderCount: subRows.filter((s) => s.status === 'delivered').length,
+        pendingSubOrderCount: subRows.filter((s) => !['delivered', 'cancelled'].includes(s.status)).length,
+      },
+      recentProducts: prodRows.map((p) => ({
+        id: p.id,
+        nameEn: p.nameEn,
+        sku: p.sku,
+        regularPrice: p.regularPrice,
+        salePrice: p.salePrice,
+        stockQty: p.stockQty,
+        approvalStatus: p.approvalStatus,
+        isActive: p.isActive,
+        createdAt: p.createdAt.toISOString(),
+      })),
+      recentSubOrders: subRows.map((s) => ({
+        id: s.id,
+        subOrderCode: s.subOrderCode,
+        orderCode: orderCodeById.get(s.orderId) ?? `#${s.orderId}`,
+        customerName: s.customerName,
+        subtotal: s.subtotal,
+        commissionAmount: s.commissionAmount,
+        vendorEarning: s.vendorEarning,
+        status: s.status,
+        createdAt: s.createdAt.toISOString(),
+      })),
+      payouts: payoutRows.map((p) => ({
+        id: p.id,
+        amount: p.amount,
+        method: p.method,
+        reference: p.reference,
+        status: p.status,
+        note: p.note,
+        createdAt: p.createdAt.toISOString(),
+        paidAt: p.paidAt ? p.paidAt.toISOString() : null,
+      })),
+      timeline,
+    });
+  } catch (error) {
+    console.error('Admin vendor detail fetch failed:', error);
+    res.status(500).json({ error: 'Failed to load vendor profile.' });
+  }
+});
+
+app.get('/api/admin/vendors/:id/documents/:docId', requireRole(['admin']), async (req, res) => {
+  try {
+    const vendorId = Number(req.params.id);
+    const docId = Number(req.params.docId);
+    const [doc] = await db
+      .select()
+      .from(vendorDocuments)
+      .where(and(eq(vendorDocuments.id, docId), eq(vendorDocuments.vendorId, vendorId)))
+      .limit(1);
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+    res.json({
+      id: doc.id,
+      fileName: doc.fileName,
+      mimeType: doc.mimeType,
+      fileSize: doc.fileSize,
+      dataBase64: doc.dataBase64,
+    });
+  } catch (error) {
+    console.error('Vendor document fetch failed:', error);
+    res.status(500).json({ error: 'Failed to load vendor document.' });
+  }
+});
+
+app.patch('/api/admin/vendors/:id/notes', requireRole(['admin']), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const adminNotes = typeof req.body?.adminNotes === 'string' ? req.body.adminNotes.trim().slice(0, 4000) : '';
+    const [existing] = await db.select().from(vendors).where(eq(vendors.id, id)).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Vendor not found.' });
+      return;
+    }
+    const [updated] = await db
+      .update(vendors)
+      .set({ adminNotes, updatedAt: new Date() })
+      .where(eq(vendors.id, id))
+      .returning();
+    await writeVendorAudit(
+      req.currentUser!,
+      'VENDOR_NOTE',
+      updated.id,
+      `Admin notes updated for ${updated.shopName}`,
+      { vendorId: updated.id },
+    );
+    res.json({ vendor: serializeVendor(updated) });
+  } catch (error) {
+    console.error('Vendor notes update failed:', error);
+    res.status(500).json({ error: 'Failed to save admin notes.' });
+  }
+});
+
 app.patch('/api/admin/vendors/:id', requireRole(['admin']), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -3921,11 +4607,47 @@ app.patch('/api/admin/vendors/:id', requireRole(['admin']), async (req: AuthRequ
       res.status(404).json({ error: 'Vendor not found.' });
       return;
     }
+    const actor = req.currentUser!;
+    const now = new Date();
+    const nextStatus =
+      typeof req.body?.status === 'string' && ['pending', 'approved', 'suspended', 'rejected'].includes(req.body.status)
+        ? (req.body.status as VendorStatus)
+        : null;
+
     const updates: Partial<typeof vendors.$inferInsert> = {};
-    if (req.body?.status && ['pending', 'approved', 'suspended'].includes(req.body.status)) {
-      updates.status = req.body.status as VendorStatus;
-      if (req.body.status === 'approved' && existing.userId) {
-        await db.update(users).set({ role: 'vendor', permissions: defaultPermissionsForRole('vendor') }).where(eq(users.id, existing.userId));
+    let statusChanged = false;
+    let emailSent = false;
+    let emailReason: string | undefined;
+    let emailProvider: string | null = null;
+    let accountCreated = false;
+    let inviteSent = false;
+    let linkedUserId = existing.userId;
+
+    if (nextStatus && nextStatus !== existing.status) {
+      statusChanged = true;
+      updates.status = nextStatus;
+      updates.reviewedBy = actor.name;
+      updates.reviewedAt = now;
+      if (nextStatus === 'rejected') {
+        const reason =
+          String(req.body?.rejectionReason ?? req.body?.reason ?? '').trim() ||
+          existing.rejectionReason.trim();
+        if (reason.length < 3) {
+          res.status(400).json({ error: 'Please provide a rejection reason so it can be included in the email.' });
+          return;
+        }
+        updates.rejectionReason = reason.slice(0, 600);
+        updates.isVerified = false;
+      } else if (nextStatus === 'suspended') {
+        const reason = String(req.body?.reason ?? req.body?.rejectionReason ?? '').trim().slice(0, 600);
+        if (reason.length >= 3) updates.rejectionReason = reason;
+      } else if (nextStatus === 'approved') {
+        updates.isVerified = true;
+        updates.rejectionReason = '';
+      } else if (nextStatus === 'pending') {
+        updates.reviewedBy = '';
+        updates.reviewedAt = null;
+        updates.rejectionReason = '';
       }
     }
     if (typeof req.body?.isVerified === 'boolean') updates.isVerified = req.body.isVerified;
@@ -3935,10 +4657,251 @@ app.patch('/api/admin/vendors/:id', requireRole(['admin']), async (req: AuthRequ
     if (typeof req.body?.freeDeliveryMinOrder === 'number' && req.body.freeDeliveryMinOrder >= 0) {
       updates.freeDeliveryMinOrder = Math.round(req.body.freeDeliveryMinOrder);
     }
+    if (typeof req.body?.adminNotes === 'string') {
+      updates.adminNotes = req.body.adminNotes.trim().slice(0, 4000);
+    }
+    updates.updatedAt = now;
 
-    const [updated] = await db.update(vendors).set(updates).where(eq(vendors.id, id)).returning();
-    await logAudit(req.currentUser!, 'VENDOR_UPDATE', 'vendor', updated.slug, `Updated vendor ${updated.shopName} (status: ${updated.status}, commission: ${updated.commissionPercent}%)`);
-    res.json({ vendor: { ...updated, createdAt: updated.createdAt.toISOString() } });
+    let updated = existing;
+    if (Object.keys(updates).length > 0) {
+      const [row] = await db.update(vendors).set(updates).where(eq(vendors.id, id)).returning();
+      updated = row;
+    }
+
+    if (statusChanged && nextStatus === 'approved') {
+      const appBase = resolvePublicBaseUrl();
+      const email = normalizeEmail(updated.email);
+      let account: typeof users.$inferSelect | null = null;
+      if (linkedUserId) {
+        const [u] = await db.select().from(users).where(eq(users.id, linkedUserId)).limit(1);
+        account = u ?? null;
+      }
+      if (!account) {
+        const [byEmail] = await db
+          .select()
+          .from(users)
+          .where(sql`lower(${users.email}) = ${email}`)
+          .limit(1);
+        account = byEmail ?? null;
+      }
+
+      if (account) {
+        const [otherVendor] = await db
+          .select({ id: vendors.id, shopName: vendors.shopName })
+          .from(vendors)
+          .where(and(eq(vendors.userId, account.id), sql`${vendors.id} <> ${updated.id}`))
+          .limit(1);
+        if (otherVendor) {
+          // Roll back status change to prevent one account owning two shops.
+          await db
+            .update(vendors)
+            .set({
+              status: existing.status,
+              reviewedBy: existing.reviewedBy,
+              reviewedAt: existing.reviewedAt,
+              isVerified: existing.isVerified,
+              rejectionReason: existing.rejectionReason,
+              updatedAt: existing.updatedAt,
+            })
+            .where(eq(vendors.id, id));
+          res.status(409).json({
+            error: `This email already owns another vendor shop (${otherVendor.shopName}). Resolve ownership before approving.`,
+          });
+          return;
+        }
+        linkedUserId = account.id;
+        await db
+          .update(vendors)
+          .set({ userId: account.id, updatedAt: now })
+          .where(eq(vendors.id, updated.id));
+        updated = { ...updated, userId: account.id };
+        if (account.role === 'customer') {
+          await db
+            .update(users)
+            .set({
+              role: 'vendor',
+              permissions: { ...DEFAULT_VENDOR_PERMISSIONS },
+              updatedAt: now,
+            })
+            .where(eq(users.id, account.id));
+        }
+
+        if (account.passwordHash) {
+          const mailRes = await sendVendorApprovedEmail({
+            to: account.email,
+            recipientName: account.name,
+            shopName: updated.shopName,
+            loginUrl: `${appBase}/vendor`,
+          });
+          emailSent = mailRes.sent;
+          emailReason = mailRes.reason;
+          emailProvider = mailRes.provider ?? null;
+        } else {
+          // Google-only account (or account with no password): send a one-time set-password invite.
+          const rawToken = await createVendorToken({
+            userId: account.id,
+            vendorId: updated.id,
+            purpose: 'set_password',
+            ttlMs: 48 * 3600_000,
+          });
+          const inviteUrl = `${appBase}/vendor-invite?token=${encodeURIComponent(rawToken)}`;
+          if (account.firebaseUid) {
+            const mailRes = await sendVendorApprovedEmail({
+              to: account.email,
+              recipientName: account.name,
+              shopName: updated.shopName,
+              loginUrl: `${appBase}/vendor`,
+              isPasswordlessGoogle: true,
+            });
+            emailSent = mailRes.sent;
+            emailReason = mailRes.reason;
+            emailProvider = mailRes.provider ?? null;
+          } else {
+            const mailRes = await sendVendorApprovedInviteEmail({
+              to: account.email,
+              recipientName: account.name,
+              shopName: updated.shopName,
+              inviteUrl,
+            });
+            emailSent = mailRes.sent;
+            emailReason = mailRes.reason;
+            emailProvider = mailRes.provider ?? null;
+            inviteSent = mailRes.sent;
+          }
+        }
+      } else {
+        // No account exists yet: create a passwordless vendor account and email a
+        // one-time, hashed, 48-hour set-password invite link.
+        const [createdUser] = await db
+          .insert(users)
+          .values({
+            uid: `usr_${crypto.randomUUID()}`,
+            email,
+            name: updated.ownerName || updated.shopName,
+            phone: updated.phone,
+            role: 'vendor',
+            permissions: { ...DEFAULT_VENDOR_PERMISSIONS },
+            isDemo: false,
+            passwordHash: '',
+            updatedAt: now,
+          })
+          .returning();
+        accountCreated = true;
+        linkedUserId = createdUser.id;
+        await db
+          .update(vendors)
+          .set({ userId: createdUser.id, updatedAt: now })
+          .where(eq(vendors.id, updated.id));
+        updated = { ...updated, userId: createdUser.id };
+
+        const rawToken = await createVendorToken({
+          userId: createdUser.id,
+          vendorId: updated.id,
+          purpose: 'set_password',
+          ttlMs: 48 * 3600_000,
+        });
+        const inviteUrl = `${appBase}/vendor-invite?token=${encodeURIComponent(rawToken)}`;
+        const mailRes = await sendVendorApprovedInviteEmail({
+          to: createdUser.email,
+          recipientName: createdUser.name,
+          shopName: updated.shopName,
+          inviteUrl,
+        });
+        emailSent = mailRes.sent;
+        emailReason = mailRes.reason;
+        emailProvider = mailRes.provider ?? null;
+        inviteSent = mailRes.sent;
+      }
+
+      await writeVendorAudit(
+        actor,
+        'VENDOR_APPROVED',
+        updated.id,
+        `Approved vendor ${updated.shopName} (${updated.email}); ${accountCreated ? 'created vendor account and sent set-password invite' : inviteSent ? 'sent set-password invite' : 'notified existing account'}`,
+        { vendorId: updated.id, linkedUserId, accountCreated, emailSent, emailReason: emailReason ?? null },
+      );
+    } else if (statusChanged && nextStatus === 'rejected') {
+      const reason = updated.rejectionReason || String(req.body?.reason ?? '').trim();
+      if (existing.userId) {
+        const [account] = await db.select().from(users).where(eq(users.id, existing.userId)).limit(1);
+        if (account && account.role === 'vendor') {
+          await db
+            .update(users)
+            .set({ role: 'customer', permissions: { ...DEFAULT_CUSTOMER_PERMISSIONS }, updatedAt: now })
+            .where(eq(users.id, account.id));
+        }
+      }
+      const mailRes = await sendVendorRejectedEmail({
+        to: updated.email,
+        recipientName: updated.ownerName || updated.shopName,
+        shopName: updated.shopName,
+        reason,
+        reapplyUrl: `${resolvePublicBaseUrl()}/become-vendor`,
+      });
+      emailSent = mailRes.sent;
+      emailReason = mailRes.reason;
+      emailProvider = mailRes.provider ?? null;
+      await writeVendorAudit(
+        actor,
+        'VENDOR_REJECTED',
+        updated.id,
+        `Rejected vendor ${updated.shopName}: ${reason}`,
+        { vendorId: updated.id, reason, emailSent },
+      );
+    } else if (statusChanged && nextStatus === 'suspended') {
+      const reason = String(req.body?.reason ?? req.body?.rejectionReason ?? '').trim();
+      const mailRes = await sendVendorSuspendedEmail({
+        to: updated.email,
+        recipientName: updated.ownerName || updated.shopName,
+        shopName: updated.shopName,
+        reason,
+      });
+      emailSent = mailRes.sent;
+      emailReason = mailRes.reason;
+      emailProvider = mailRes.provider ?? null;
+      await writeVendorAudit(
+        actor,
+        'VENDOR_SUSPENDED',
+        updated.id,
+        `Suspended vendor ${updated.shopName}${reason ? `: ${reason}` : ''}`,
+        { vendorId: updated.id, reason, emailSent },
+      );
+    } else {
+      await writeVendorAudit(
+        actor,
+        'VENDOR_UPDATE',
+        updated.id,
+        `Updated vendor ${updated.shopName} (status: ${updated.status}, commission: ${updated.commissionPercent}%)`,
+        {
+          vendorId: updated.id,
+          status: updated.status,
+          commissionPercent: updated.commissionPercent,
+          isVerified: updated.isVerified,
+          adminNotesUpdated: typeof req.body?.adminNotes === 'string',
+        },
+      );
+    }
+
+    res.json({
+      vendor: serializeVendor(updated),
+      emailSent,
+      emailReason: emailReason ?? null,
+      emailProvider,
+      accountCreated,
+      inviteSent,
+      message:
+        nextStatus === 'approved'
+          ? emailSent
+            ? accountCreated || inviteSent
+              ? 'Vendor approved. A one-time set-password invite email has been sent.'
+              : 'Vendor approved. The vendor has been notified by email.'
+            : 'Vendor approved, but the email could not be sent. Check email provider settings.'
+          : nextStatus === 'rejected'
+            ? 'Vendor application rejected.'
+            : nextStatus === 'suspended'
+              ? 'Vendor suspended.'
+              : 'Vendor updated.',
+    });
   } catch (error) {
     console.error('Admin vendor update failed:', error);
     res.status(500).json({ error: 'Failed to update vendor.' });

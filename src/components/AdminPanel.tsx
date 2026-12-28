@@ -76,6 +76,7 @@ import { AdminStoreComplianceView } from './admin/AdminStoreComplianceView.tsx';
 import { AdminIntegrationsView } from './admin/AdminIntegrationsView.tsx';
 import { AdminShippingLabelModal, type ShippingLabelOrder } from './admin/AdminShippingLabelModal.tsx';
 import { AdminSecurityView } from './admin/AdminSecurityView.tsx';
+import { AdminVendorProfileModal } from './admin/AdminVendorProfileModal.tsx';
 import {
   AdminBackupsView,
   AdminDocsHubView,
@@ -218,6 +219,7 @@ export function AdminPanel({
   // Multi-vendor, Escrow, Sponsored & Returns state
   const [vendorsList, setVendorsList] = useState<Array<VendorDTO & { grossSales?: number; totalCommission?: number; pendingEscrow?: number; totalRefunds?: number; boostSpend?: number; totalPaidOut?: number; netPayable?: number }>>([]);
   const [payoutsList, setPayoutsList] = useState<VendorPayoutDTO[]>([]);
+  const [selectedVendorId, setSelectedVendorId] = useState<number | null>(null);
   const [notifLogs, setNotifLogs] = useState<NotificationLogDTO[]>([]);
   const [tgSettings, setTgSettings] = useState<TelegramSettingsDTO>({ botToken: '', webhookEnabled: false, defaultCommissionPercent: 10 });
   const [payoutForm, setPayoutForm] = useState({ vendorId: 0, amount: '', method: 'bkash' as 'bkash' | 'nagad' | 'bank', reference: '', note: '' });
@@ -609,10 +611,24 @@ export function AdminPanel({
     }
   };
 
-  const handleVendorPatch = async (vendorId: number, patch: { status?: VendorStatus; isVerified?: boolean; commissionPercent?: number; freeDeliveryMinOrder?: number }) => {
+  const handleVendorPatch = async (
+    vendorId: number,
+    patch: {
+      status?: VendorStatus;
+      isVerified?: boolean;
+      commissionPercent?: number;
+      freeDeliveryMinOrder?: number;
+      reason?: string;
+      rejectionReason?: string;
+      adminNotes?: string;
+    },
+  ) => {
     try {
-      await apiFetch(`/api/admin/vendors/${vendorId}`, { method: 'PATCH', body: JSON.stringify(patch) });
-      onToast('Vendor updated');
+      const res = await apiFetch<{ message?: string; emailSent?: boolean; emailReason?: string | null }>(
+        `/api/admin/vendors/${vendorId}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+      );
+      onToast(res.message || 'Vendor updated');
       await refreshAll();
       await onStorefrontChanged();
     } catch (err) {
@@ -2359,8 +2375,21 @@ export function AdminPanel({
                     {vendorsList.map((v) => (
                       <tr key={v.id}>
                         <td className="py-3 px-4">
-                          <p className="font-bold text-slate-900 dark:text-white">{v.shopName}</p>
-                          <p className="text-[11px] text-slate-500">{v.ownerName} · {v.phone} · {v.nidOrTradeLicense}</p>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedVendorId(v.id)}
+                            className="text-left font-bold text-slate-900 dark:text-white hover:text-[#16A34A] dark:hover:text-[#22C55E] hover:underline"
+                            title="Open full vendor profile"
+                          >
+                            {v.shopName}
+                          </button>
+                          <p className="text-[11px] text-slate-500">
+                            {v.ownerName} · {v.phone}
+                          </p>
+                          <p className="text-[10px] text-slate-500 font-mono">
+                            NID: {v.nidNumber || '—'} · TL: {v.tradeLicenseNumber || '—'}
+                          </p>
+                          {v.email && <p className="text-[10px] text-slate-400">{v.email}</p>}
                         </td>
                         <td className="py-3 px-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
@@ -2393,6 +2422,13 @@ export function AdminPanel({
                           {formatBDT(v.netPayable ?? 0, lang)}
                         </td>
                         <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedVendorId(v.id)}
+                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#245339] text-slate-700 dark:text-emerald-100 text-[11px] font-semibold"
+                          >
+                            Profile
+                          </button>
                           {v.status !== 'approved' && (
                             <button
                               type="button"
@@ -2891,6 +2927,19 @@ export function AdminPanel({
             await onStorefrontChanged();
           }}
           onCancel={() => setEditingProduct(null)}
+          onToast={onToast}
+        />
+      )}
+
+      {selectedVendorId !== null && (
+        <AdminVendorProfileModal
+          vendorId={selectedVendorId}
+          lang={lang}
+          onClose={() => setSelectedVendorId(null)}
+          onChanged={async () => {
+            await refreshAll();
+            await onStorefrontChanged();
+          }}
           onToast={onToast}
         />
       )}

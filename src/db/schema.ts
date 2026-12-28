@@ -10,7 +10,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export type UserRole = 'customer' | 'vendor' | 'staff' | 'moderator' | 'admin';
-export type VendorStatus = 'pending' | 'approved' | 'suspended';
+export type VendorStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
 export type SubOrderStatus = 'pending' | 'accepted' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
 export type PaymentMethod = 'cod' | 'bkash' | 'nagad' | 'rocket' | 'sslcommerz' | 'shurjopay' | 'aamarpay';
@@ -161,6 +161,8 @@ export const vendors = pgTable('vendors', {
   address: text('address').notNull().default(''),
   district: text('district').notNull().default('Dhaka'),
   nidOrTradeLicense: text('nid_or_trade_license').notNull().default(''),
+  nidNumber: text('nid_number').notNull().default(''),
+  tradeLicenseNumber: text('trade_license_number').notNull().default(''),
   telegramChatId: text('telegram_chat_id').notNull().default(''),
   status: text('status').$type<VendorStatus>().notNull().default('pending'),
   isVerified: boolean('is_verified').notNull().default(false),
@@ -169,9 +171,40 @@ export const vendors = pgTable('vendors', {
   insideDhakaFee: integer('inside_dhaka_fee').notNull().default(70),
   outsideDhakaFee: integer('outside_dhaka_fee').notNull().default(130),
   bannerNote: text('banner_note').notNull().default(''),
+  adminNotes: text('admin_notes').notNull().default(''),
+  rejectionReason: text('rejection_reason').notNull().default(''),
+  reviewedBy: text('reviewed_by').notNull().default(''),
+  reviewedAt: timestamp('reviewed_at'),
   cityArea: text('city_area').notNull().default('Dhaka'),
   totalSold: integer('total_sold').notNull().default(0),
   rating: integer('rating').notNull().default(5),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const vendorDocuments = pgTable('vendor_documents', {
+  id: serial('id').primaryKey(),
+  vendorId: integer('vendor_id')
+    .references(() => vendors.id, { onDelete: 'cascade' })
+    .notNull(),
+  docType: text('doc_type').$type<'nid' | 'trade_license' | 'other'>().notNull().default('other'),
+  fileName: text('file_name').notNull(),
+  mimeType: text('mime_type').notNull(),
+  fileSize: integer('file_size').notNull().default(0),
+  dataBase64: text('data_base64').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const vendorTokens = pgTable('vendor_tokens', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  vendorId: integer('vendor_id').references(() => vendors.id, { onDelete: 'cascade' }),
+  purpose: text('purpose').$type<'application_link' | 'set_password'>().notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

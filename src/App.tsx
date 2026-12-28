@@ -19,6 +19,7 @@ import { ProductDetailView } from './components/ProductDetailView.tsx';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner.tsx';
 import { SellersDirectoryView } from './components/SellersDirectoryView.tsx';
 import { SellerStoreView } from './components/SellerStoreView.tsx';
+import { VendorInviteView } from './components/VendorInviteView.tsx';
 import { VendorPanel } from './components/VendorPanel.tsx';
 import { apiFetch, getAuthToken, setAuthToken } from './lib/api.ts';
 import {
@@ -90,6 +91,9 @@ function parseRouteFromPath(): ActiveRoute {
   const q = params.get('q') || undefined;
   if (path.startsWith('/admin')) return { view: 'admin', tab: 'overview' };
   if (path.startsWith('/moderator')) return { view: 'moderator', tab: 'orders' };
+  if (path === '/vendor-invite' || path === '/vendor/set-password') {
+    return { view: 'vendor_invite', token: params.get('token') || '' };
+  }
   if (path.startsWith('/vendor')) return { view: 'vendor', tab: 'overview' };
   if (path.startsWith('/seller/')) return { view: 'seller', slug: decodeURIComponent(path.replace('/seller/', '')) };
   if (path === '/sellers') return { view: 'sellers' };
@@ -239,6 +243,7 @@ export default function App() {
     if (next.view === 'admin') nextPath = '/admin';
     else if (next.view === 'moderator') nextPath = '/moderator';
     else if (next.view === 'vendor') nextPath = '/vendor';
+    else if (next.view === 'vendor_invite') nextPath = `/vendor-invite?token=${encodeURIComponent(next.token)}`;
     else if (next.view === 'seller') nextPath = `/seller/${encodeURIComponent(next.slug)}`;
     else if (next.view === 'sellers') nextPath = '/sellers';
     else if (next.view === 'become_vendor') nextPath = '/become-vendor';
@@ -434,13 +439,25 @@ export default function App() {
     }
   };
 
-  const handleEmailSignUp = async (payload: { name: string; email: string; phone?: string; password: string }) => {
+  const handleEmailSignUp = async (payload: {
+    name: string;
+    email: string;
+    phone?: string;
+    password: string;
+    becomeVendor?: boolean;
+  }) => {
     setAuthLoading(true);
     setAuthError(null);
     setAuthRequires2FA(false);
     try {
       await logOutFirebase().catch(() => {});
-      const res = await apiFetch<{ token: string; user: UserDTO }>('/api/auth/register', {
+      const res = await apiFetch<{
+        token: string;
+        user: UserDTO;
+        becomeVendor?: boolean;
+        linkedVendorStatus?: string | null;
+        vendorLinkSent?: boolean;
+      }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -448,12 +465,40 @@ export default function App() {
       setUser(res.user);
       await loadUserWishlist();
       setAuthModalOpen(false);
-      showToast(`Account created — welcome, ${res.user.name}!`);
+      if (payload.becomeVendor && res.user.role !== 'vendor' && res.user.role !== 'admin') {
+        showToast(
+          res.vendorLinkSent
+            ? 'Account created! Complete your vendor application — we also emailed you a secure link.'
+            : 'Account created! Complete your vendor application below.',
+        );
+        navigate({ view: 'become_vendor' });
+      } else {
+        showToast(`Account created - welcome, ${res.user.name}!`);
+        redirectAfterSignIn(res.user.role);
+      }
     } catch (err) {
       setAuthError(formatAuthError(err));
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  const handleRefreshCurrentUser = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ user: UserDTO }>('/api/auth/me');
+      setUser(res.user);
+      await loadUserWishlist();
+    } catch {
+      // keep current session state
+    }
+  }, [loadUserWishlist]);
+
+  const handleVendorInviteActivated = async (sessionToken: string, activatedUser: UserDTO) => {
+    setAuthToken(sessionToken);
+    setUser(activatedUser);
+    await loadUserWishlist();
+    showToast(`Welcome to your Vendor Desk, ${activatedUser.name}!`);
+    navigate({ view: 'vendor', tab: 'overview' });
   };
 
   const handleForgotPassword = async (email: string): Promise<string> => {
@@ -787,7 +832,21 @@ export default function App() {
             onNotifyMe={setNotifyProduct}
           />
         ) : route.view === 'become_vendor' ? (
-          <BecomeVendorView lang={lang} token={getAuthToken()} onNavigate={navigate} />
+          <BecomeVendorView
+            lang={lang}
+            user={user}
+            token={getAuthToken()}
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onRefreshUser={handleRefreshCurrentUser}
+          />
+        ) : route.view === 'vendor_invite' ? (
+          <VendorInviteView
+            lang={lang}
+            token={route.token}
+            onNavigate={navigate}
+            onAuthenticated={handleVendorInviteActivated}
+          />
         ) : route.view === 'info' ? (
           <InfoPageView slug={route.slug} lang={lang} promo={promo} onNavigate={navigate} />
         ) : route.view === 'vendor' ? (

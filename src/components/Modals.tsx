@@ -10,7 +10,7 @@ interface AuthModalProps {
   onClose: () => void;
   onGoogleLogin: () => Promise<void>;
   onEmailSignIn: (payload: { email: string; password: string; totpCode?: string }) => Promise<void>;
-  onEmailSignUp: (payload: { name: string; email: string; phone?: string; password: string }) => Promise<void>;
+  onEmailSignUp: (payload: { name: string; email: string; phone?: string; password: string; becomeVendor?: boolean }) => Promise<void>;
   onForgotPassword: (email: string) => Promise<string>;
   onResetPassword: (token: string, newPassword: string) => Promise<string>;
   initialResetToken?: string | null;
@@ -38,6 +38,7 @@ export function AuthModal({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [becomeVendor, setBecomeVendor] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -117,6 +118,7 @@ export function AuthModal({
       email: email.trim().toLowerCase(),
       phone: phone.trim(),
       password,
+      becomeVendor,
     });
   };
 
@@ -423,12 +425,26 @@ export function AuthModal({
               </div>
             </div>
 
+            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-emerald-200 dark:border-[#1E4630] bg-emerald-50/60 dark:bg-[#072114] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={becomeVendor}
+                onChange={(e) => setBecomeVendor(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-[#16A34A] shrink-0"
+              />
+              <span className="text-xs leading-relaxed text-slate-700 dark:text-emerald-100/85">
+                <span className="font-semibold text-slate-900 dark:text-white">Become a Vendor</span>
+                <br />
+                Open the vendor application after signup and receive a secure registration link by email.
+              </span>
+            </label>
+
             <button
               type="submit"
               disabled={loading}
               className="w-full py-2.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold text-sm transition-colors disabled:opacity-60"
             >
-              {loading ? 'Creating account...' : 'Create Account'}
+              {loading ? 'Creating account...' : becomeVendor ? 'Create Account & Continue to Vendor Form' : 'Create Account'}
             </button>
           </form>
         )}
