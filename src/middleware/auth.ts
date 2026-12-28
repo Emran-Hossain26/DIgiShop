@@ -9,6 +9,7 @@ import {
   DEFAULT_VENDOR_PERMISSIONS,
   authSessions,
   users,
+  vendors,
   type UserPermissions,
   type UserRole,
 } from '../db/schema.ts';
@@ -222,6 +223,31 @@ export const requireRole = (allowed: UserRole[]) => {
     if (!allowed.includes(user.role)) {
       res.status(403).json({ error: 'You do not have permission to perform this action.' });
       return;
+    }
+    // A vendor whose shop is suspended/rejected/unapproved must not be able to use
+    // any vendor dashboard API, even while their user account still has the vendor role.
+    if (user.role === 'vendor') {
+      try {
+        const [vendor] = await db
+          .select({ status: vendors.status })
+          .from(vendors)
+          .where(eq(vendors.userId, user.id))
+          .limit(1);
+        if (!vendor || vendor.status !== 'approved') {
+          res.status(403).json({
+            error:
+              vendor?.status === 'suspended'
+                ? 'Your vendor account has been suspended. Please contact DigiShop support.'
+                : 'Your vendor account is not approved yet. Please contact DigiShop support.',
+            vendorStatus: vendor?.status ?? 'unlinked',
+          });
+          return;
+        }
+      } catch (error) {
+        console.error('Vendor status check failed:', error);
+        res.status(500).json({ error: 'Could not verify vendor account status.' });
+        return;
+      }
     }
     req.currentUser = user;
     next();

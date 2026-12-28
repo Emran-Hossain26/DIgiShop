@@ -26,6 +26,9 @@ ALTER TABLE "vendors"
 ALTER TABLE "vendors"
   ADD COLUMN IF NOT EXISTS "updated_at" timestamp DEFAULT now() NOT NULL;
 
+ALTER TABLE "vendors"
+  ADD COLUMN IF NOT EXISTS "logo_url" text NOT NULL DEFAULT '';
+
 -- 2. Best-effort backfill of legacy combined NID/Trade License field
 UPDATE "vendors"
 SET "nid_number" = "nid_or_trade_license"

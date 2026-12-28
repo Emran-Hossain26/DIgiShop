@@ -107,6 +107,23 @@ export function AdminVendorProfileModal({
     }
   };
 
+  const handleResendEmail = async () => {
+    setActionBusy(true);
+    try {
+      const res = await apiFetch<{ message?: string; emailSent?: boolean; emailReason?: string | null }>(
+        `/api/admin/vendors/${vendorId}/resend-email`,
+        { method: 'POST' },
+      );
+      onToast(res.message || 'Vendor email processed');
+      await loadDetail();
+      await onChanged();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not resend vendor email');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleSaveNotes = async () => {
     setActionBusy(true);
     try {
@@ -250,6 +267,16 @@ export function AdminVendorProfileModal({
                     className="px-3 py-2 rounded-lg border border-red-300 dark:border-red-900 text-red-600 dark:text-red-300 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <AlertTriangle className="w-4 h-4" /> Suspend Vendor
+                  </button>
+                )}
+                {detail.vendor.status === 'approved' && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleResendEmail()}
+                    className="px-3 py-2 rounded-lg border border-emerald-300 dark:border-[#245339] text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Mail className="w-4 h-4" /> Resend Invite / Approval Email
                   </button>
                 )}
                 <span className="ml-auto text-[11px] text-slate-500 dark:text-slate-400">

@@ -189,6 +189,11 @@ export function VendorPanel({
   const [localCategories, setLocalCategories] = useState<CategoryDTO[]>(categories);
   const [localBrands, setLocalBrands] = useState<BrandDTO[]>(brands);
   const [productEditor, setProductEditor] = useState<Partial<ProductDTO> | null>(null);
+  const [productSearch, setProductSearch] = useState('');
+  const [productCategoryFilter, setProductCategoryFilter] = useState('all');
+  const [productStatusFilter, setProductStatusFilter] = useState('all');
+  const [productPage, setProductPage] = useState(1);
+  const [productPageSize, setProductPageSize] = useState(10);
 
   // Order management, courier shipping & printable invoice state
   const [acceptingOrderId, setAcceptingOrderId] = useState<number | null>(null);
@@ -230,6 +235,7 @@ export function VendorPanel({
     insideDhakaFee: 60,
     outsideDhakaFee: 120,
     bannerNote: '',
+    logoUrl: '',
   });
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -332,6 +338,7 @@ export function VendorPanel({
         insideDhakaFee: meRes.vendor.insideDhakaFee,
         outsideDhakaFee: meRes.vendor.outsideDhakaFee,
         bannerNote: meRes.vendor.bannerNote || '',
+        logoUrl: meRes.vendor.logoUrl || '',
       });
       setManageOrder((prev) =>
         prev ? ordRes.orders.find((o) => o.id === prev.id) ?? null : null,
@@ -437,6 +444,29 @@ export function VendorPanel({
     }
   };
 
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      onToast('Shop logo must be a PNG, JPG or WEBP image.');
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      onToast('Shop logo must be under 1 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSettingsForm((prev) => ({ ...prev, logoUrl: reader.result as string }));
+      }
+    };
+    reader.onerror = () => onToast('Could not read the selected logo file.');
+    reader.readAsDataURL(file);
+  };
+
   const handleSaveSettings = async (e: React.FormEvent, successMsg: string) => {
     e.preventDefault();
     setSavingSettings(true);
@@ -452,6 +482,7 @@ export function VendorPanel({
       });
       onToast(successMsg);
       await loadAll();
+      await onStorefrontChanged?.();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save settings');
     } finally {
@@ -484,17 +515,67 @@ export function VendorPanel({
     });
   }, [subOrders, q]);
 
+  const productCategoryOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) {
+      const key = String(p.categoryId);
+      if (!map.has(key)) map.set(key, p.categoryNameEn || `Category #${p.categoryId}`);
+    }
+    return Array.from(map.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [products]);
+
+  const productLocalQuery = productSearch.trim().toLowerCase();
   const filteredProducts = useMemo(() => {
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.nameEn.toLowerCase().includes(q) ||
-        (p.sku || '').toLowerCase().includes(q) ||
-        (p.modelName || '').toLowerCase().includes(q) ||
-        (p.categoryNameEn || '').toLowerCase().includes(q) ||
-        (p.brandName || '').toLowerCase().includes(q),
-    );
-  }, [products, q]);
+    return products.filter((p) => {
+      if (productCategoryFilter !== 'all' && String(p.categoryId) !== productCategoryFilter) {
+        return false;
+      }
+      if (productStatusFilter !== 'all' && p.approvalStatus !== productStatusFilter) {
+        return false;
+      }
+      if (q) {
+        const globalHit =
+          p.nameEn.toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.modelName || '').toLowerCase().includes(q) ||
+          (p.categoryNameEn || '').toLowerCase().includes(q) ||
+          (p.brandName || '').toLowerCase().includes(q);
+        if (!globalHit) return false;
+      }
+      if (productLocalQuery) {
+        const localHit =
+          p.nameEn.toLowerCase().includes(productLocalQuery) ||
+          (p.nameBn || '').toLowerCase().includes(productLocalQuery) ||
+          (p.sku || '').toLowerCase().includes(productLocalQuery) ||
+          (p.modelName || '').toLowerCase().includes(productLocalQuery) ||
+          (p.categoryNameEn || '').toLowerCase().includes(productLocalQuery) ||
+          (p.categoryNameBn || '').toLowerCase().includes(productLocalQuery) ||
+          (p.brandName || '').toLowerCase().includes(productLocalQuery);
+        if (!localHit) return false;
+      }
+      return true;
+    });
+  }, [products, q, productLocalQuery, productCategoryFilter, productStatusFilter]);
+
+  const productTotalPages = Math.max(1, Math.ceil(filteredProducts.length / productPageSize));
+  const currentProductPage = Math.min(productPage, productTotalPages);
+  const pagedProducts = useMemo(() => {
+    const start = (currentProductPage - 1) * productPageSize;
+    return filteredProducts.slice(start, start + productPageSize);
+  }, [filteredProducts, currentProductPage, productPageSize]);
+  const productRangeStart =
+    filteredProducts.length === 0 ? 0 : (currentProductPage - 1) * productPageSize + 1;
+  const productRangeEnd = Math.min(currentProductPage * productPageSize, filteredProducts.length);
+
+  useEffect(() => {
+    setProductPage(1);
+  }, [productSearch, productCategoryFilter, productStatusFilter, productPageSize, q]);
+
+  useEffect(() => {
+    if (productPage > productTotalPages) setProductPage(productTotalPages);
+  }, [productPage, productTotalPages]);
 
   const filteredPayouts = useMemo(() => {
     if (!q) return payouts;
@@ -1257,7 +1338,8 @@ export function VendorPanel({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">
-                        My Shop Products ({filteredProducts.length})
+                        My Shop Products ({filteredProducts.length}
+                        {filteredProducts.length !== products.length ? ` of ${products.length}` : ''})
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-emerald-100/65">
                         Manage pricing, media galleries, specifications, variants, and approval status.
@@ -1270,6 +1352,77 @@ export function VendorPanel({
                     >
                       <Plus className="w-4 h-4" /> Add New Product
                     </button>
+                  </div>
+
+                  <div className="bg-white dark:bg-[#0D2B1B] border border-slate-200 dark:border-[#1A3E2A] rounded-2xl p-4 space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                      <div className="md:col-span-5 relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="search"
+                          value={productSearch}
+                          onChange={(e) => setProductSearch(e.target.value)}
+                          placeholder="Search by product name, SKU, model or brand..."
+                          className="w-full h-9 pl-8 pr-3 rounded-lg text-xs bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1E4630] outline-none focus:border-[#16A34A] text-slate-800 dark:text-white placeholder:text-slate-400"
+                        />
+                      </div>
+                      <select
+                        value={productCategoryFilter}
+                        onChange={(e) => setProductCategoryFilter(e.target.value)}
+                        aria-label="Filter products by category"
+                        className="md:col-span-3 h-9 px-3 rounded-lg text-xs bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1E4630] text-slate-800 dark:text-white outline-none focus:border-[#16A34A]"
+                      >
+                        <option value="all">All Categories</option>
+                        {productCategoryOptions.map((cat) => (
+                          <option key={cat.value} value={cat.value}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={productStatusFilter}
+                        onChange={(e) => setProductStatusFilter(e.target.value)}
+                        aria-label="Filter products by status"
+                        className="md:col-span-2 h-9 px-3 rounded-lg text-xs bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1E4630] text-slate-800 dark:text-white outline-none focus:border-[#16A34A]"
+                      >
+                        <option value="all">All Status</option>
+                        <option value="published">Published</option>
+                        <option value="pending_approval">Pending Approval</option>
+                        <option value="out_of_stock">Out of Stock</option>
+                        <option value="draft">Draft</option>
+                      </select>
+                      <select
+                        value={productPageSize}
+                        onChange={(e) => setProductPageSize(Number(e.target.value))}
+                        aria-label="Products per page"
+                        className="md:col-span-2 h-9 px-3 rounded-lg text-xs bg-slate-50 dark:bg-[#072114] border border-slate-200 dark:border-[#1E4630] text-slate-800 dark:text-white outline-none focus:border-[#16A34A]"
+                      >
+                        <option value={10}>10 / page</option>
+                        <option value={20}>20 / page</option>
+                        <option value={50}>50 / page</option>
+                      </select>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-emerald-100/65">
+                      <span>
+                        Showing {productRangeStart}-{productRangeEnd} of {filteredProducts.length} products
+                        {productTotalPages > 1 ? ` (page ${currentProductPage} of ${productTotalPages})` : ''}
+                      </span>
+                      {(productSearch ||
+                        productCategoryFilter !== 'all' ||
+                        productStatusFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProductSearch('');
+                            setProductCategoryFilter('all');
+                            setProductStatusFilter('all');
+                          }}
+                          className="inline-flex items-center gap-1 text-[#16A34A] dark:text-[#22C55E] font-semibold hover:underline"
+                        >
+                          <X className="w-3 h-3" /> Clear filters
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="bg-white dark:bg-[#0D2B1B] border border-slate-200 dark:border-[#1A3E2A] rounded-2xl overflow-x-auto">
@@ -1293,7 +1446,7 @@ export function VendorPanel({
                             </td>
                           </tr>
                         ) : (
-                          filteredProducts.map((p) => {
+                          pagedProducts.map((p) => {
                             const eff = p.salePrice ?? p.regularPrice;
                             const buy = p.purchasePrice ?? p.costPrice ?? null;
                             const profit = buy !== null && buy > 0 ? eff - buy : null;
@@ -1393,6 +1546,47 @@ export function VendorPanel({
                       </tbody>
                     </table>
                   </div>
+
+                  {filteredProducts.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#0D2B1B] border border-slate-200 dark:border-[#1A3E2A] rounded-xl px-4 py-3 text-xs">
+                      <span className="text-slate-500 dark:text-emerald-100/65">
+                        Page {currentProductPage} of {productTotalPages} - {filteredProducts.length} matching product
+                        {filteredProducts.length === 1 ? '' : 's'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={currentProductPage <= 1}
+                          onClick={() => setProductPage((p) => Math.max(1, Math.min(p, productTotalPages) - 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#245339] font-semibold text-slate-700 dark:text-emerald-100 disabled:opacity-40 hover:border-[#16A34A]"
+                        >
+                          Previous
+                        </button>
+                        <select
+                          value={currentProductPage}
+                          onChange={(e) => setProductPage(Number(e.target.value))}
+                          aria-label="Product page"
+                          className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-[#072114] border border-slate-300 dark:border-[#245339] text-slate-800 dark:text-white"
+                        >
+                          {Array.from({ length: productTotalPages }, (_, i) => i + 1).map((pageNum) => (
+                            <option key={pageNum} value={pageNum}>
+                              {pageNum}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={currentProductPage >= productTotalPages}
+                          onClick={() =>
+                            setProductPage((p) => Math.min(productTotalPages, Math.min(p, productTotalPages) + 1))
+                          }
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#245339] font-semibold text-slate-700 dark:text-emerald-100 disabled:opacity-40 hover:border-[#16A34A]"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -2086,8 +2280,51 @@ export function VendorPanel({
                     className="mt-1 w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-[#245339] bg-slate-50 dark:bg-[#072114] text-sm"
                   />
                 </label>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-slate-700 dark:text-emerald-100/85">
+                    Shop Logo (shown on your public storefront)
+                  </p>
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-xl border border-slate-200 dark:border-[#245339] bg-slate-50 dark:bg-[#072114] overflow-hidden flex items-center justify-center shrink-0">
+                      {settingsForm.logoUrl ? (
+                        <img
+                          src={settingsForm.logoUrl}
+                          alt="Shop logo preview"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="font-display font-bold text-lg text-slate-400 dark:text-emerald-100/50">
+                          {shopInitial}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#245339] text-xs font-semibold text-slate-700 dark:text-emerald-100 hover:border-[#16A34A]">
+                        Upload Logo
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={handleLogoFileChange}
+                        />
+                      </label>
+                      {settingsForm.logoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setSettingsForm((prev) => ({ ...prev, logoUrl: '' }))}
+                          className="px-3.5 py-2 rounded-lg border border-red-300 dark:border-red-900 text-xs font-semibold text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-emerald-100/60">
+                    PNG, JPG or WEBP, up to 1 MB. Click Save Shop Settings to apply.
+                  </p>
+                </div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-emerald-100/85">
-                  Pickup &amp; Warehouse Address (Private — hidden from customers)
+                  Pickup &amp; Warehouse Address (Private - hidden from customers)
                   <input
                     value={settingsForm.address}
                     onChange={(e) =>
@@ -2129,8 +2366,16 @@ export function VendorPanel({
               <div className="xl:col-span-5 space-y-4">
                 <div className="bg-white dark:bg-[#0D2B1B] border border-slate-200 dark:border-[#1A3E2A] rounded-2xl p-6 space-y-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-[#05190E] dark:bg-[#16A34A] text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-                      {shopInitial}
+                    <div className="w-12 h-12 rounded-xl bg-[#05190E] dark:bg-[#16A34A] text-white font-display font-bold text-lg flex items-center justify-center shrink-0 overflow-hidden">
+                      {settingsForm.logoUrl ? (
+                        <img
+                          src={settingsForm.logoUrl}
+                          alt={vendor.shopName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        shopInitial
+                      )}
                     </div>
                     <div className="min-w-0">
                       <p className="font-display font-bold text-base text-slate-900 dark:text-white truncate">

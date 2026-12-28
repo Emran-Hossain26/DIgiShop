@@ -165,6 +165,7 @@ function toPublicVendor(v: typeof vendors.$inferSelect, productCount = 0) {
     insideDhakaFee: v.insideDhakaFee,
     outsideDhakaFee: v.outsideDhakaFee,
     bannerNote: v.bannerNote,
+    logoUrl: v.logoUrl || '',
     productCount,
   };
 }
@@ -2572,6 +2573,19 @@ app.patch('/api/vendor/settings', requireRole(['vendor', 'admin']), async (req: 
     if (typeof req.body?.bannerNote === 'string') {
       updates.bannerNote = req.body.bannerNote.trim();
     }
+    if (typeof req.body?.logoUrl === 'string') {
+      const logoRaw = req.body.logoUrl.trim();
+      if (logoRaw === '') {
+        updates.logoUrl = '';
+      } else {
+        const logoMatch = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(logoRaw);
+        if (!logoMatch || logoRaw.length > 1_500_000) {
+          res.status(400).json({ error: 'Shop logo must be a PNG, JPG or WEBP image under 1 MB.' });
+          return;
+        }
+        updates.logoUrl = logoRaw;
+      }
+    }
     if (typeof req.body?.freeDeliveryMinOrder === 'number' && req.body.freeDeliveryMinOrder >= 0) {
       updates.freeDeliveryMinOrder = Math.round(req.body.freeDeliveryMinOrder);
     }
@@ -2581,6 +2595,7 @@ app.patch('/api/vendor/settings', requireRole(['vendor', 'admin']), async (req: 
     if (typeof req.body?.outsideDhakaFee === 'number' && req.body.outsideDhakaFee >= 0) {
       updates.outsideDhakaFee = Math.round(req.body.outsideDhakaFee);
     }
+    updates.updatedAt = new Date();
     const [updated] = await db.update(vendors).set(updates).where(eq(vendors.id, vendor.id)).returning();
     res.json({ vendor: { ...updated, createdAt: updated.createdAt.toISOString() } });
   } catch (error) {
@@ -4905,6 +4920,156 @@ app.patch('/api/admin/vendors/:id', requireRole(['admin']), async (req: AuthRequ
   } catch (error) {
     console.error('Admin vendor update failed:', error);
     res.status(500).json({ error: 'Failed to update vendor.' });
+  }
+});
+
+app.post('/api/admin/vendors/:id/resend-email', requireRole(['admin']), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid vendor id.' });
+      return;
+    }
+    const [vendor] = await db.select().from(vendors).where(eq(vendors.id, id)).limit(1);
+    if (!vendor) {
+      res.status(404).json({ error: 'Vendor not found.' });
+      return;
+    }
+    if (vendor.status !== 'approved') {
+      res.status(400).json({ error: 'Only approved vendors can receive an approval or invite email.' });
+      return;
+    }
+
+    const actor = req.currentUser!;
+    const now = new Date();
+    const appBase = resolvePublicBaseUrl();
+    const email = normalizeEmail(vendor.email);
+    let account: typeof users.$inferSelect | null = null;
+    if (vendor.userId) {
+      const [byId] = await db.select().from(users).where(eq(users.id, vendor.userId)).limit(1);
+      account = byId ?? null;
+    }
+    if (!account) {
+      const [byEmail] = await db
+        .select()
+        .from(users)
+        .where(sql`lower(${users.email}) = ${email}`)
+        .limit(1);
+      account = byEmail ?? null;
+    }
+
+    let accountCreated = false;
+    if (!account) {
+      const [createdUser] = await db
+        .insert(users)
+        .values({
+          uid: `usr_${crypto.randomUUID()}`,
+          email,
+          name: vendor.ownerName || vendor.shopName,
+          phone: vendor.phone,
+          role: 'vendor',
+          permissions: { ...DEFAULT_VENDOR_PERMISSIONS },
+          isDemo: false,
+          passwordHash: '',
+          updatedAt: now,
+        })
+        .returning();
+      account = createdUser;
+      accountCreated = true;
+      await db.update(vendors).set({ userId: createdUser.id, updatedAt: now }).where(eq(vendors.id, vendor.id));
+    } else {
+      if (vendor.userId !== account.id) {
+        const [otherVendor] = await db
+          .select({ id: vendors.id, shopName: vendors.shopName })
+          .from(vendors)
+          .where(and(eq(vendors.userId, account.id), sql`${vendors.id} <> ${vendor.id}`))
+          .limit(1);
+        if (otherVendor) {
+          res.status(409).json({
+            error: `This email already owns another vendor shop (${otherVendor.shopName}). Resolve ownership before resending.`,
+          });
+          return;
+        }
+        await db.update(vendors).set({ userId: account.id, updatedAt: now }).where(eq(vendors.id, vendor.id));
+      }
+      if (account.role === 'customer') {
+        await db
+          .update(users)
+          .set({
+            role: 'vendor',
+            permissions: { ...DEFAULT_VENDOR_PERMISSIONS },
+            updatedAt: now,
+          })
+          .where(eq(users.id, account.id));
+      }
+    }
+
+    let mailRes: Awaited<ReturnType<typeof sendVendorApprovedEmail>>;
+    let inviteSent = false;
+    if (account.passwordHash) {
+      mailRes = await sendVendorApprovedEmail({
+        to: account.email,
+        recipientName: account.name,
+        shopName: vendor.shopName,
+        loginUrl: `${appBase}/vendor`,
+      });
+    } else if (account.firebaseUid) {
+      mailRes = await sendVendorApprovedEmail({
+        to: account.email,
+        recipientName: account.name,
+        shopName: vendor.shopName,
+        loginUrl: `${appBase}/vendor`,
+        isPasswordlessGoogle: true,
+      });
+    } else {
+      const rawToken = await createVendorToken({
+        userId: account.id,
+        vendorId: vendor.id,
+        purpose: 'set_password',
+        ttlMs: 48 * 3600_000,
+      });
+      const inviteUrl = `${appBase}/vendor-invite?token=${encodeURIComponent(rawToken)}`;
+      mailRes = await sendVendorApprovedInviteEmail({
+        to: account.email,
+        recipientName: account.name,
+        shopName: vendor.shopName,
+        inviteUrl,
+      });
+      inviteSent = mailRes.sent;
+    }
+
+    await writeVendorAudit(
+      actor,
+      'VENDOR_EMAIL_RESENT',
+      vendor.id,
+      `Resent ${inviteSent ? 'set-password invite' : 'approval'} email to ${account.email} for ${vendor.shopName}`,
+      {
+        vendorId: vendor.id,
+        linkedUserId: account.id,
+        accountCreated,
+        inviteSent,
+        emailSent: mailRes.sent,
+        emailReason: mailRes.reason ?? null,
+      },
+    );
+
+    res.json({
+      emailSent: mailRes.sent,
+      emailReason: mailRes.reason ?? null,
+      emailProvider: mailRes.provider ?? null,
+      accountCreated,
+      inviteSent,
+      message: mailRes.sent
+        ? inviteSent
+          ? 'A fresh one-time set-password invite email has been sent.'
+          : 'The approval email has been resent.'
+        : mailRes.reason === 'email_not_configured'
+          ? 'Email provider is not configured, so no email was sent.'
+          : `Could not send email: ${mailRes.reason || 'unknown error'}`,
+    });
+  } catch (error) {
+    console.error('Admin vendor resend email failed:', error);
+    res.status(500).json({ error: 'Failed to resend vendor email.' });
   }
 });
 

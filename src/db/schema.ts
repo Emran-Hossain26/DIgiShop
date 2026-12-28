@@ -171,6 +171,7 @@ export const vendors = pgTable('vendors', {
   insideDhakaFee: integer('inside_dhaka_fee').notNull().default(70),
   outsideDhakaFee: integer('outside_dhaka_fee').notNull().default(130),
   bannerNote: text('banner_note').notNull().default(''),
+  logoUrl: text('logo_url').notNull().default(''),
   adminNotes: text('admin_notes').notNull().default(''),
   rejectionReason: text('rejection_reason').notNull().default(''),
   reviewedBy: text('reviewed_by').notNull().default(''),

@@ -86,6 +86,7 @@ export interface VendorDTO {
   insideDhakaFee: number;
   outsideDhakaFee: number;
   bannerNote: string;
+  logoUrl?: string;
   adminNotes?: string;
   rejectionReason?: string;
   reviewedBy?: string;
@@ -192,6 +193,7 @@ export interface PublicVendorDTO {
   insideDhakaFee: number;
   outsideDhakaFee: number;
   bannerNote: string;
+  logoUrl?: string;
   productCount: number;
 }
 

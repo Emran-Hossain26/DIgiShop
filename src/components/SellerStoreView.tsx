@@ -108,8 +108,12 @@ export function SellerStoreView({
       <section className="rounded-2xl bg-[#05190E] border border-[#1A3E2A] p-6 sm:p-8 text-white">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="flex items-start gap-4 min-w-0">
-            <div className="w-16 h-16 rounded-2xl bg-[#163E28] border border-[#245339] text-[#22C55E] flex items-center justify-center shrink-0">
-              <Store className="w-8 h-8" />
+            <div className="w-16 h-16 rounded-2xl bg-[#163E28] border border-[#245339] text-[#22C55E] flex items-center justify-center shrink-0 overflow-hidden">
+              {vendor.logoUrl ? (
+                <img src={vendor.logoUrl} alt={vendor.shopName} className="w-full h-full object-cover" />
+              ) : (
+                <Store className="w-8 h-8" />
+              )}
             </div>
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">

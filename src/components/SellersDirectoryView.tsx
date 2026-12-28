@@ -48,8 +48,12 @@ export function SellersDirectoryView({ lang, vendors, onNavigate }: SellersDirec
               <div>
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-xl bg-emerald-100 dark:bg-[#163E28] text-[#16A34A] flex items-center justify-center shrink-0">
-                      <Store className="w-5 h-5" />
+                    <div className="w-11 h-11 rounded-xl bg-emerald-100 dark:bg-[#163E28] text-[#16A34A] flex items-center justify-center shrink-0 overflow-hidden">
+                      {v.logoUrl ? (
+                        <img src={v.logoUrl} alt={v.shopName} className="w-full h-full object-cover" />
+                      ) : (
+                        <Store className="w-5 h-5" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <h2 className="font-display font-bold text-slate-900 dark:text-white text-base flex items-center gap-1.5 truncate">
