@@ -570,8 +570,19 @@ app.use('/api', async (_req, res, next) => {
 
 // -------------------- PUBLIC STOREFRONT --------------------
 
+// Short-lived in-memory cache for the storefront payload (data changes rarely;
+// admin actions can wait up to the TTL for the next request).
+const storefrontCache = new Map<string, { at: number; body: string }>();
+const STOREFRONT_CACHE_TTL_MS = 30_000;
+
 app.get('/api/storefront', async (_req, res) => {
   try {
+    const cachedStorefront = storefrontCache.get('storefront');
+    if (cachedStorefront && Date.now() - cachedStorefront.at < STOREFRONT_CACHE_TTL_MS) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.send(cachedStorefront.body);
+      return;
+    }
     await syncSponsoredSlotStatuses();
     // Fetch all categories/vendors (not filtered) so product hydration can resolve
     // parent categories and vendor info; the response filters to active/approved only.
@@ -644,7 +655,7 @@ app.get('/api/storefront', async (_req, res) => {
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
     // Serve all active CMS hero banners in priority order (official, seasonal, vendor, sponsored)
-    res.json({
+    const payload = {
       categories: catRows.filter((c) => c.isActive),
       brands: brandRows,
       banners: bannerRows,
@@ -653,7 +664,11 @@ app.get('/api/storefront', async (_req, res) => {
       vendors: vendorRows.filter((v) => v.status === 'approved').map((v) => toPublicVendor(v, countByVendor.get(v.id) ?? 0)),
       products: await hydrateProducts(prodRows, { preloaded: { catRows, brandRows, vendorRows } }),
       sponsoredSlots: hydratedSlots,
-    });
+    };
+    const body = JSON.stringify(payload);
+    storefrontCache.set('storefront', { at: Date.now(), body });
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.send(body);
   } catch (error) {
     console.error('Storefront load failed:', error);
     res.status(500).json({ error: 'Failed to load storefront data.' });
